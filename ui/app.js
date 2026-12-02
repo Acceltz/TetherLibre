@@ -360,9 +360,12 @@
     if (ca.activo) {
       $('p-celapps-t').textContent = ca.error ? ca.error : ca.t ? 'actualizado ' + ca.t : 'leyendo…';
       const l = ca.lista || [];
-      $('p-celapps-lista').replaceChildren(...(l.length ? l.map((x) => h('div', { class: 'dato' }, h('span', { class: x.uid === -5 ? 'mal-t' : null }, x.app),
-        h('span', { class: 'num' + (x.uid === -5 ? ' mal-t' : '') }, bytes(x.d + x.u))))
-        : [h('div', { class: 'tenue' }, ca.t ? 'Sin consumo de datos móviles desde que se conectó.' : 'El primer dato llega en un minuto.')]));
+      const filasC = l.map((x) => h('div', { class: 'dato' }, h('span', { class: x.uid === -5 ? 'mal-t' : null }, x.app),
+        h('span', { class: 'num' + (x.uid === -5 ? ' mal-t' : '') }, bytes(x.d + x.u))));
+      // Lo compartido por anclaje o punto de acceso se muestra siempre: en cero confirma que el operador no lo cuenta aparte.
+      if (ca.t && !l.some((x) => x.uid === -5)) filasC.push(h('div', { class: 'dato' }, h('span', null, 'Compartir datos (anclaje o punto de acceso)'), h('span', { class: 'num ok-t' }, '0 B')));
+      $('p-celapps-lista').replaceChildren(...(filasC.length ? filasC
+        : [h('div', { class: 'tenue' }, 'El primer dato llega en un minuto.')]));
     }
 
     const s = est.seguridad || {};

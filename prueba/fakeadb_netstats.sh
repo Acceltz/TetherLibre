@@ -14,6 +14,8 @@ cat <<X
       st=1796170000 rb=$((700000+k/2)) rp=1 tb=1000 tp=1 op=0
   ident=[{type=0, ratType=-2, subscriberId=oculto..., metered=true, defaultNetwork=true, oemManaged=OEM_NONE, subId=2, transports={0}}] uid=10100 set=FOREGROUND tag=0xffffff01
       st=1796170000 rb=99999999 rp=1 tb=1000 tp=1 op=0
+  ident=[{type=0, ratType=-2, subscriberId=oculto..., metered=true, defaultNetwork=true, oemManaged=OEM_NONE, subId=2, transports={0}}] uid=99910324 set=DEFAULT tag=0x0
+      st=1796170000 rb=$((10000+k/4)) rp=1 tb=0 tp=1 op=0
   ident=[{type=1, ratType=COMBINED, wifiNetworkKey="x", metered=false, defaultNetwork=true, oemManaged=OEM_NONE, subId=-1, transports={1}}] uid=10101 set=DEFAULT tag=0x0
       st=1796170000 rb=88888888 rp=1 tb=1000 tp=1 op=0
 X

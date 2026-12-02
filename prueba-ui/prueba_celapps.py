@@ -6,7 +6,7 @@ estado['celular'].update({'senal':{'tipo':'LTE','rsrp':-90,'rsrq':-10,'sinr':10,
 estado['ajustes']['quicTcp']=True
 estado['ajustes']['apagarAnclaje']=True
 estado['ajustes']['torrentCel']=False
-estado['celApps']={'activo':True,'t':'01:40','error':'','lista':[{'uid':2000,'app':'TetherLibre (datos del PC)','d':52428800,'u':10485760},{'uid':-5,'app':'Compartir datos (anclaje o punto de acceso)','d':3145728,'u':1048576},{'uid':10100,'app':'com.ejemplo.videos','d':524288,'u':0}]}
+estado['celApps']={'activo':True,'t':'01:40','error':'','lista':[{'uid':2000,'app':'TetherLibre (datos del PC)','d':52428800,'u':10485760},{'uid':10100,'app':'com.ejemplo.videos','d':524288,'u':0}]}
 POST=[]
 def manejar(route, request):
     from urllib.parse import urlparse

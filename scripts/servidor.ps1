@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.1'
-$RevServidor = '9f'
+$RevServidor = '9g'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -1496,6 +1496,12 @@ $LectorCelApps = {
                 if ($d -lt 0) { $d = 0 }; if ($u -lt 0) { $u = 0 }
                 if ($d + $u -le 0) { continue }
                 $nombre = if ($especiales.ContainsKey($k)) { $especiales[$k] } elseif ($nom -and $nom.ContainsKey($k)) { $nom[$k] } else { "UID $k" }
+                if ($nombre -eq "UID $k" -and [long]$k -ge 100000) {
+                    # Otro perfil del celular: 999 son las apps gemelas de algunos fabricantes; el resto, otro usuario o el espacio privado.
+                    $usr = [math]::Floor([long]$k / 100000); $base0 = [string]([long]$k % 100000)
+                    $nb = if ($especiales.ContainsKey($base0)) { $especiales[$base0] } elseif ($nom -and $nom.ContainsKey($base0)) { $nom[$base0] } else { "UID $base0" }
+                    $nombre = if ($usr -eq 999) { "$nb (app gemela)" } else { "$nb (perfil $usr)" }
+                }
                 [void]$l2.Add([ordered]@{ uid = [int]$k; app = $nombre; d = $d; u = $u })
             }
             $CelApps.lista = @($l2 | Sort-Object { - ($_.d + $_.u) } | Select-Object -First 12)
@@ -1876,6 +1882,8 @@ function Escribir-Diagnostico {
                 sinIdentificar = @($E.snap | Where-Object { $_.app -eq 'Sin identificar' } | Select-Object -First 12 |
                     ForEach-Object { "$($_.red) $($_.ip):$($_.puerto) origen $($_.origen) $($_.proto) $([math]::Round(($_.u + $_.d) / 1048576, 2)) MB" })
                 puertosConocidos = $E.tablaPuertos.Count }
+            celApps = [ordered]@{ activo = [bool]$CelApps.activo; t = [string]$CelApps.t; error = [string]$CelApps.error
+                lista = @($CelApps.lista | ForEach-Object { "$($_.app): $([math]::Round(($_.d + $_.u) / 1048576, 1)) MB (bajada $([math]::Round($_.d / 1048576, 1)), subida $([math]::Round($_.u / 1048576, 1)))" }) }
             historial = [ordered]@{ diasResumidos = $Resumen.Count; diasGuardados = @($Historial.fechas).Count; enCola = $Historial.cola.Count; leyendo = [string]$Historial.actual; sumados = @($Historial.orden) }
             redes = @($Redes.lista | ForEach-Object { [ordered]@{ nombre = $_.nombre; tipo = $_.tipo; red = $_.red; conectividad = $_.conectividad; principal = $_.principal; ipv4 = $_.ipv4; puerta = $_.puerta; metrica = $_.metrica; wifi = $_.wifi } }); redesError = $Redes.error
             ultimoError = $E.ultimoError
