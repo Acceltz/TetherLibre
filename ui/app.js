@@ -537,33 +537,68 @@
   // ---------- Conexiones ----------
   $('con-buscar').addEventListener('input', () => pintarCon());
   let cons = [];
+  // Lista de aplicaciones para los filtros: solo se rehace si cambió, para no cerrar el menú mientras se usa.
+  function llenarSelApps(id, nombres, actual) {
+    const sel = $(id), lista = actual && !nombres.includes(actual) ? [...nombres, actual] : nombres;
+    const firma = lista.join('\n');
+    if (sel.dataset.firma !== firma) {
+      sel.replaceChildren(h('option', { value: '' }, 'Todas las aplicaciones'), ...lista.map((n) => h('option', { value: n }, n)));
+      sel.dataset.firma = firma;
+    }
+    sel.value = actual || '';
+  }
+  function boton(texto, fn) { return h('button', { class: 'btn mini', on: { click: fn } }, texto); }
+  let conApp = '', conVista = 'lista', conLimite = 400;
+  $('con-app').addEventListener('change', (e) => { conApp = e.target.value; conLimite = 400; pintarCon(); });
+  segmentado('con-vista', (v) => { conVista = v; pintarCon(); });
   function pintarCon() {
+    const porApp = new Map();
+    cons.forEach((c) => { const x = porApp.get(c.app) || { app: c.app, n: 0, d: 0, u: 0, hosts: new Set(), tcp: 0, udp: 0, protos: new Map(), inicio: null }; x.n++; x.d += c.d; x.u += c.u; x.hosts.add(c.host); if (c.red === 'udp') x.udp++; else x.tcp++;
+      x.protos.set(c.proto, (x.protos.get(c.proto) || 0) + 1); if (c.inicio && (!x.inicio || c.inicio < x.inicio)) x.inicio = c.inicio; porApp.set(c.app, x); });
+    const apps = [...porApp.values()].sort((a, b) => (b.u + b.d) - (a.u + a.d) || b.n - a.n);
+    llenarSelApps('con-app', apps.map((a) => a.app), conApp);
     const q = $('con-buscar').value.trim().toLowerCase();
-    const lista = cons.filter((c) => !q || [c.app, c.host, c.ip, c.puerto, c.proto, nomProto(c.proto)].some((x) => String(x || '').toLowerCase().includes(q)))
+    if (conVista === 'grupos' && !conApp) {
+      const filas = apps.filter((a) => !q || a.app.toLowerCase().includes(q)).map((a) => h('tr', null,
+        h('td', null, a.app), h('td', { 'data-v': a.hosts.size }, a.hosts.size + (a.hosts.size === 1 ? ' servidor' : ' servidores')), h('td', { class: 'num', 'data-v': a.n }, a.n + (a.n === 1 ? ' conexión' : ' conexiones')),
+        h('td', null, [a.tcp ? 'TCP ' + a.tcp : '', a.udp ? 'UDP ' + a.udp : ''].filter(Boolean).join(' · ')),
+        h('td', null, [...a.protos.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map((x) => nomProto(x[0])).join(', ')),
+        h('td', { class: 'num', 'data-v': a.d }, bytes(a.d)), h('td', { class: 'num', 'data-v': a.u }, bytes(a.u)), h('td', { class: 'num', 'data-v': a.inicio ? Date.now() - Date.parse(a.inicio) : null }, corto(a.inicio)),
+        h('td', { class: 'num' }, boton('Ver', () => { conApp = a.app; conVista = 'lista'; document.querySelectorAll('#con-vista button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === 'lista' ? 'true' : 'false')); pintarCon(); }))));
+      $('con-cuenta').textContent = apps.length + ' aplicaciones · ' + cons.length + ' conexiones abiertas';
+      llenar('con-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 9 }, 'No hay conexiones abiertas.'))]));
+      $('con-mas').replaceChildren();
+      return;
+    }
+    const lista = cons.filter((c) => (!conApp || c.app === conApp) && (!q || [c.app, c.host, c.ip, c.puerto, c.proto, nomProto(c.proto)].some((x) => String(x || '').toLowerCase().includes(q))))
       .sort((a, b) => (b.u + b.d) - (a.u + a.d));
-    $('con-cuenta').textContent = lista.length + ' conexiones abiertas';
-    const filas = lista.slice(0, 400).map((c) => h('tr', null,
+    $('con-cuenta').textContent = lista.length + ' conexiones abiertas' + (conApp ? ' de ' + conApp : '');
+    const filas = lista.slice(0, conLimite).map((c) => h('tr', null,
       h('td', null, c.app), h('td', null, c.host !== c.ip ? c.host : h('span', { class: 'tenue' }, 'sin nombre')),
       h('td', { class: 'mono' }, c.ip + ':' + c.puerto), h('td', null, h('span', { class: 'etq ' + (c.red === 'udp' ? 'est' : '') }, String(c.red).toUpperCase())),
       h('td', { 'data-v': c.proto || '' }, nomProto(c.proto), c.cliente ? h('span', { class: 'ruta' }, c.cliente) : null),
       h('td', { class: 'num', 'data-v': c.d }, bytes(c.d)), h('td', { class: 'num', 'data-v': c.u }, bytes(c.u)), h('td', { class: 'num', 'data-v': c.inicio ? Date.now() - Date.parse(c.inicio) : null }, corto(c.inicio)),
       h('td', { class: 'num' }, h('button', { class: 'btn mini peligro', title: 'Cortar esta conexión', on: { click: () => cerrar(c.id) } }, 'Cortar'))));
     llenar('con-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 9 }, 'No hay conexiones abiertas.'))]));
+    $('con-mas').replaceChildren(...(lista.length > conLimite ? [boton('Mostrar ' + Math.min(400, lista.length - conLimite) + ' más (' + (lista.length - conLimite) + ' sin mostrar)', () => { conLimite += 400; pintarCon(); })] : []));
   }
   async function cerrar(id) { try { await api('cerrar', { id }); refrescarVista(true); } catch (e) { aviso('No se pudo cortar la conexión: ' + e.message); } }
 
   // ---------- Servidores ----------
   const srvPeriodo = selectorPeriodo('srv-periodo', false, () => refrescarVista(true));
   $('srv-buscar').addEventListener('input', () => pintarSrv());
-  let srvs = [];
+  let srvs = [], srvApp = '', srvLimite = 500, srvInfo = {};
+  $('srv-app').addEventListener('change', (e) => { srvApp = e.target.value; srvLimite = 500; srvs = []; refrescarVista(true); });
   function pintarSrv() {
     const q = $('srv-buscar').value.trim().toLowerCase();
-    const lista = srvs.filter((s) => !q || [s.host, ...(s.ips || []), ...(s.apps || [])].some((x) => String(x || '').toLowerCase().includes(q)));
-    $('srv-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' servidores';
-    const filas = lista.map((s) => h('tr', null,
+    const lista = srvs.filter((s) => !q || [s.host, ...(s.ips || []), ...(s.apps || []), ...(s.puertos || [])].some((x) => String(x || '').toLowerCase().includes(q)));
+    $('srv-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' servidores' + (srvApp ? ' de ' + srvApp : '') + (srvInfo.aproximado ? ' · días anteriores: consumo total del servidor' : '');
+    const filas = lista.slice(0, srvLimite).map((s) => h('tr', null,
       h('td', null, s.host), h('td', { class: 'mono' }, (s.ips || []).join(', ')), h('td', null, (s.apps || []).join(', ')),
+      h('td', { class: 'mono' }, (s.puertos || []).join(', ')), h('td', null, (s.protos || []).map(nomProto).join(', ')), h('td', { class: 'num', 'data-v': s.n || 0 }, s.n || ''),
       h('td', { class: 'num', 'data-v': s.d }, bytes(s.d)), h('td', { class: 'num', 'data-v': s.u }, bytes(s.u)), h('td', { class: 'num', 'data-v': s.t ? Date.parse(s.t) : null }, fechaCorta(s.t))));
-    llenar('srv-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 6 }, cargaVista ? leyendo(cargaVista) : 'No hay servidores registrados ' + textoPeriodo(srvPeriodo.valor()) + '.'))]));
+    llenar('srv-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 9 }, cargaVista ? leyendo(cargaVista) : 'No hay servidores registrados ' + textoPeriodo(srvPeriodo.valor()) + (srvApp ? ' para ' + srvApp : '') + '.'))]));
+    $('srv-mas').replaceChildren(...(lista.length > srvLimite ? [boton('Mostrar ' + Math.min(500, lista.length - srvLimite) + ' más (' + (lista.length - srvLimite) + ' sin mostrar)', () => { srvLimite += 500; pintarSrv(); })] : []));
   }
 
   // ---------- Análisis (lo útil de Wireshark) ----------
@@ -646,8 +681,9 @@
       $('cap-estado').textContent = grab ? 'Grabando desde ' + hora(d.desde) + ' · ' + bytes(d.bytes) : guard ? 'Guardando el archivo…' : d.error ? d.error : 'Sin captura';
       $('cap-estado').className = grab ? 'ok-t' : d.error ? 'mal-t' : '';
       $('cap-iniciar').disabled = grab || guard; $('cap-detener').disabled = !grab;
-      llenar('cap-lista', ...((d.archivos || []).length ? d.archivos.map((f) => h('tr', null, h('td', { class: 'mono' }, f.nombre), tdb(f.bytes), tdf(f.t)))
-        : vacioFila(3, 'Todavía no hay capturas guardadas.')));
+      llenar('cap-lista', ...((d.archivos || []).length ? d.archivos.map((f) => h('tr', null, h('td', { class: 'mono' }, f.nombre), tdb(f.bytes), tdf(f.t),
+        h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => abrirCaptura(f.nombre) } }, 'Ver'))))
+        : vacioFila(4, 'Todavía no hay capturas guardadas.')));
     }
   }
   $('an-dns-sw').addEventListener('click', async () => {
@@ -658,6 +694,192 @@
   $('cap-iniciar').addEventListener('click', () => accionCaptura('iniciar'));
   $('cap-detener').addEventListener('click', () => accionCaptura('detener'));
   $('cap-carpeta').addEventListener('click', () => accionCaptura('carpeta'));
+
+  // ---------- Visor de capturas (.pcapng) ----------
+  // Lee el archivo en el panel: bloques SHB/IDB/EPB/SPB, Ethernet o IP crudo, IPv4/IPv6, TCP/UDP/ICMP, DNS, TLS (nombre del
+  // sitio), HTTP y QUIC. pktmon guarda cada paquete en varias capas de Windows: «Quitar copias repetidas» deja uno.
+  const ipv4 = (b, o) => b[o] + '.' + b[o + 1] + '.' + b[o + 2] + '.' + b[o + 3];
+  function ipv6(b, o) {
+    const g = []; for (let i = 0; i < 16; i += 2) g.push(((b[o + i] << 8) | b[o + i + 1]).toString(16));
+    let txt = g.join(':'); const m = txt.match(/(^|:)0(:0)+(:|$)/g);
+    if (m) { const largo = m.sort((x, y) => y.length - x.length)[0]; txt = txt.replace(largo, '::'); }
+    return txt;
+  }
+  const mac = (b, o) => [...b.subarray(o, o + 6)].map((x) => x.toString(16).padStart(2, '0')).join(':');
+  const TIPOS_DNS = { 1: 'A', 2: 'NS', 5: 'CNAME', 6: 'SOA', 12: 'PTR', 15: 'MX', 16: 'TXT', 28: 'AAAA', 33: 'SRV', 64: 'SVCB', 65: 'HTTPS' };
+  function nombreDns(b, o, fin, saltos) {
+    const partes = []; let n = 0;
+    while (o < fin && n++ < 64) {
+      const l = b[o];
+      if (l === 0) return partes.join('.');
+      if ((l & 0xc0) === 0xc0) { if (saltos > 5 || o + 1 >= fin) break; return partes.concat(nombreDns(b, ((l & 0x3f) << 8) | b[o + 1], fin, saltos + 1) || []).join('.'); }
+      partes.push(String.fromCharCode(...b.subarray(o + 1, Math.min(o + 1 + l, fin)))); o += l + 1;
+    }
+    return partes.join('.');
+  }
+  function dns(b, o, fin) {
+    if (fin - o < 12) return null;
+    const flags = (b[o + 2] << 8) | b[o + 3], qd = (b[o + 4] << 8) | b[o + 5];
+    let txt = (flags & 0x8000) ? 'Respuesta DNS' : 'Consulta DNS';
+    if (qd) {
+      const v = new DataView(b.buffer, b.byteOffset);
+      let p = o + 12, nombre = nombreDns(b.subarray(o, fin), 12, fin - o, 0);
+      while (p < fin && b[p] !== 0) { if ((b[p] & 0xc0) === 0xc0) { p++; break; } p += b[p] + 1; }
+      p++; const tipo = p + 2 <= fin ? v.getUint16(p) : 0;
+      txt += ' ' + (TIPOS_DNS[tipo] || tipo) + ' ' + nombre;
+    }
+    if ((flags & 0x8000) && (flags & 0xf)) txt += ' · error ' + (flags & 0xf);
+    return txt;
+  }
+  function sni(b, o, fin) {
+    // ClientHello de TLS: busca la extensión server_name.
+    try {
+      if (b[o] !== 0x16 || b[o + 5] !== 0x01) return null;
+      let p = o + 9 + 2 + 32; p += 1 + b[p];
+      p += 2 + ((b[p] << 8) | b[p + 1]); p += 1 + b[p];
+      const finExt = p + 2 + ((b[p] << 8) | b[p + 1]); p += 2;
+      while (p + 4 <= Math.min(finExt, fin)) {
+        const tipo = (b[p] << 8) | b[p + 1], l = (b[p + 2] << 8) | b[p + 3];
+        if (tipo === 0) { const nl = (b[p + 7] << 8) | b[p + 8]; return String.fromCharCode(...b.subarray(p + 9, Math.min(p + 9 + nl, fin))); }
+        p += 4 + l;
+      }
+    } catch (e) { /* paquete cortado */ }
+    return '';
+  }
+  function decodificar(b, tipoEnlace) {
+    const r = { src: '', dst: '', proto: '', info: '', capas: [] };
+    let o = 0, et = 0;
+    // pktmon marca todo como Ethernet, pero los paquetes del túnel (Wintun) vienen como IP sin cabecera Ethernet.
+    if (tipoEnlace === 1 && b.length >= 20 && (((b[0] >> 4) === 4 && (b[0] & 0xf) >= 5 && ((b[2] << 8) | b[3]) === b.length) || ((b[0] >> 4) === 6 && b.length >= 40 && ((b[4] << 8) | b[5]) + 40 === b.length))) tipoEnlace = 101;
+    if (tipoEnlace === 1) {
+      if (b.length < 14) { r.proto = 'Ethernet'; return r; }
+      et = (b[12] << 8) | b[13]; o = 14;
+      r.capas.push('Ethernet · ' + mac(b, 6) + ' → ' + mac(b, 0));
+      if (et === 0x8100 && b.length >= 18) { et = (b[16] << 8) | b[17]; o = 18; }
+    } else if (tipoEnlace === 101 || tipoEnlace === 12 || tipoEnlace === 228 || tipoEnlace === 229) { et = (b[0] >> 4) === 6 ? 0x86dd : 0x0800; }
+    else { r.proto = 'Enlace ' + tipoEnlace; return r; }
+    let ip = 0, fin = b.length;
+    if (et === 0x0806) { r.proto = 'ARP'; if (b.length >= o + 28) { const op = (b[o + 6] << 8) | b[o + 7]; r.src = ipv4(b, o + 14); r.dst = ipv4(b, o + 24); r.info = op === 1 ? '¿Quién tiene ' + r.dst + '? Pregunta ' + r.src : r.src + ' está en ' + mac(b, o + 8); } return r; }
+    if (et === 0x0800 && b.length >= o + 20) {
+      const ihl = (b[o] & 0xf) * 4, tot = (b[o + 2] << 8) | b[o + 3]; ip = b[o + 9];
+      r.src = ipv4(b, o + 12); r.dst = ipv4(b, o + 16); fin = Math.min(b.length, o + (tot || b.length - o));
+      r.capas.push('IPv4 · ' + r.src + ' → ' + r.dst + ' · TTL ' + b[o + 8] + ' · ' + tot + ' bytes');
+      if (((b[o + 6] & 0x1f) << 8 | b[o + 7]) !== 0) { r.proto = 'IPv4'; r.info = 'Fragmento'; return r; }
+      o += ihl;
+    } else if (et === 0x86dd && b.length >= o + 40) {
+      ip = b[o + 6]; r.src = ipv6(b, o + 8); r.dst = ipv6(b, o + 24); fin = Math.min(b.length, o + 40 + ((b[o + 4] << 8) | b[o + 5]));
+      r.capas.push('IPv6 · ' + r.src + ' → ' + r.dst + ' · saltos ' + b[o + 7]);
+      o += 40;
+      for (let k = 0; k < 6 && [0, 43, 60].includes(ip) && o + 8 <= fin; k++) { ip = b[o]; o += (b[o + 1] + 1) * 8; }
+    } else { r.proto = '0x' + et.toString(16); return r; }
+    if (ip === 6 && o + 20 <= fin) {
+      const sp = (b[o] << 8) | b[o + 1], dp = (b[o + 2] << 8) | b[o + 3], off = (b[o + 12] >> 4) * 4, fl = b[o + 13];
+      const nf = ['FIN', 'SYN', 'RST', 'PSH', 'ACK', 'URG'].filter((x, i) => fl & (1 << i)).join(', ');
+      const datos = Math.max(0, fin - o - off), d0 = o + off;
+      r.src += ':' + sp; r.dst += ':' + dp; r.proto = 'TCP';
+      r.info = sp + ' → ' + dp + ' [' + nf + ']' + (datos ? ' · ' + datos + ' bytes' : '');
+      r.capas.push('TCP · ' + sp + ' → ' + dp + ' · ' + nf + ' · seq ' + new DataView(b.buffer, b.byteOffset).getUint32(o + 4) + ' · ventana ' + ((b[o + 14] << 8) | b[o + 15]));
+      if (datos) {
+        const nombre = sni(b, d0, fin);
+        if (nombre !== null) { r.proto = 'TLS'; r.info = 'Saludo TLS' + (nombre ? ' · ' + nombre : ''); }
+        else if (b[d0] >= 0x14 && b[d0] <= 0x17 && b[d0 + 1] === 3) { r.proto = 'TLS'; r.info = { 0x14: 'Cambio de cifrado', 0x15: 'Alerta TLS', 0x16: 'Saludo TLS', 0x17: 'Datos cifrados' }[b[d0]] + ' · ' + datos + ' bytes'; }
+        else {
+          const t = String.fromCharCode(...b.subarray(d0, Math.min(d0 + 120, fin)));
+          const m = t.match(/^(GET|POST|PUT|HEAD|DELETE|OPTIONS|PATCH|CONNECT) (\S+) HTTP\/1\.[01]/) || t.match(/^(HTTP\/1\.[01] \d{3}[^\r\n]*)/);
+          if (m) { r.proto = 'HTTP'; r.info = m[0]; const hst = t.match(/\r\nHost: ([^\r\n]+)/i); if (hst) r.info += ' · ' + hst[1]; }
+          else if (sp === 53 || dp === 53) { r.proto = 'DNS'; r.info = dns(b, d0 + 2, fin) || r.info; }
+        }
+      }
+      return r;
+    }
+    if (ip === 17 && o + 8 <= fin) {
+      const sp = (b[o] << 8) | b[o + 1], dp = (b[o + 2] << 8) | b[o + 3], d0 = o + 8;
+      r.src += ':' + sp; r.dst += ':' + dp; r.proto = 'UDP'; r.info = sp + ' → ' + dp + ' · ' + (fin - d0) + ' bytes';
+      r.capas.push('UDP · ' + sp + ' → ' + dp);
+      if ([53, 5353, 5355].includes(sp) || [53, 5353, 5355].includes(dp)) { r.proto = sp === 5353 || dp === 5353 ? 'mDNS' : sp === 5355 || dp === 5355 ? 'LLMNR' : 'DNS'; r.info = dns(b, d0, fin) || r.info; }
+      else if (sp === 443 || dp === 443) { r.proto = 'QUIC'; r.info = ((b[d0] & 0x80) ? 'QUIC inicial o saludo' : 'QUIC datos') + ' · ' + (fin - d0) + ' bytes'; }
+      else if (sp === 123 || dp === 123) { r.proto = 'NTP'; r.info = 'Hora de internet'; }
+      else if (sp === 67 || sp === 68 || dp === 67 || dp === 68) { r.proto = 'DHCP'; }
+      else if (sp === 1900 || dp === 1900) { r.proto = 'SSDP'; }
+      else if (sp === 137 || dp === 137 || sp === 138 || dp === 138) { r.proto = 'NetBIOS'; }
+      else if (fin - d0 >= 20 && b[d0 + 4] === 0x21 && b[d0 + 5] === 0x12 && b[d0 + 6] === 0xa4 && b[d0 + 7] === 0x42) { r.proto = 'STUN'; r.info = 'STUN (llamadas y juegos)'; }
+      return r;
+    }
+    if (ip === 1 && o + 4 <= fin) { r.proto = 'ICMP'; r.info = { 0: 'Respuesta de ping', 8: 'Ping', 3: 'Destino inalcanzable', 11: 'Tiempo excedido' }[b[o]] || 'Tipo ' + b[o]; return r; }
+    if (ip === 58 && o + 4 <= fin) { r.proto = 'ICMPv6'; r.info = { 128: 'Ping', 129: 'Respuesta de ping', 133: 'Solicitud de router', 134: 'Anuncio de router', 135: 'Solicitud de vecino', 136: 'Anuncio de vecino', 143: 'Informe multicast' }[b[o]] || 'Tipo ' + b[o]; return r; }
+    if (ip === 2) { r.proto = 'IGMP'; return r; }
+    r.proto = 'IP ' + ip;
+    return r;
+  }
+  function leerPcapng(buf) {
+    const v = new DataView(buf), u8 = new Uint8Array(buf), paquetes = [], ifs = [];
+    let o = 0, le = true, t0 = null;
+    while (o + 12 <= buf.byteLength) {
+      if (v.getUint32(o, true) === 0x0a0d0d0a) { le = v.getUint32(o + 8, true) === 0x1a2b3c4d; }
+      const tipo = v.getUint32(o, le), largo = v.getUint32(o + 4, le);
+      if (largo < 12 || o + largo > buf.byteLength) break;
+      if (tipo === 1) {
+        let res = 1e-6, p = o + 16;
+        while (p + 4 <= o + largo - 4) { const c = v.getUint16(p, le), l = v.getUint16(p + 2, le); if (c === 0) break; if (c === 9 && l >= 1) { const x = u8[p + 4]; res = (x & 0x80) ? Math.pow(2, -(x & 0x7f)) : Math.pow(10, -x); } p += 4 + Math.ceil(l / 4) * 4; }
+        ifs.push({ enlace: v.getUint16(o + 8, le), res });
+      } else if (tipo === 6 || tipo === 3) {
+        const epb = tipo === 6, id = epb ? v.getUint32(o + 8, le) : 0, inf = ifs[id] || { enlace: 1, res: 1e-6 };
+        const cap = epb ? v.getUint32(o + 20, le) : largo - 16, orig = epb ? v.getUint32(o + 24, le) : v.getUint32(o + 8, le);
+        const ts = epb ? (v.getUint32(o + 12, le) * 4294967296 + v.getUint32(o + 16, le)) * inf.res : 0;
+        if (t0 === null && epb) t0 = ts;
+        paquetes.push({ ini: o + (epb ? 28 : 12), cap: Math.min(cap, largo), largo: orig, t: epb ? ts - t0 : 0, ts, enlace: inf.enlace });
+      }
+      o += largo;
+    }
+    return { u8, paquetes };
+  }
+  let visor = null, visorLimite = 1000;
+  async function abrirCaptura(nombre) {
+    $('cap-visor').hidden = false; $('cap-v-nombre').textContent = nombre; $('cap-v-cuenta').textContent = 'Leyendo…';
+    llenar('cap-v-tabla'); $('cap-v-detalle').textContent = '';
+    try {
+      const r = await fetch('/api/captura/archivo?n=' + encodeURIComponent(nombre), { headers: { Authorization: 'Bearer ' + CLAVE }, cache: 'no-store' });
+      if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) { /* nada */ } throw new Error(m); }
+      const cap = leerPcapng(await r.arrayBuffer());
+      // Se decodifica una vez; las copias de pktmon (mismos bytes en menos de 50 ms) se marcan.
+      const ultimos = [];
+      cap.paquetes.forEach((p, i) => {
+        p.n = i + 1;
+        const b = cap.u8.subarray(p.ini, p.ini + p.cap);
+        Object.assign(p, decodificar(b, p.enlace));
+        let firma = p.cap + ':'; for (let k = 0; k < Math.min(64, b.length); k++) firma += b[k].toString(36);
+        p.copia = ultimos.some((x) => x.f === firma && p.ts - x.ts < 0.05);
+        ultimos.push({ f: firma, ts: p.ts }); if (ultimos.length > 12) ultimos.shift();
+      });
+      visor = cap; visorLimite = 1000; pintarVisor();
+    } catch (e) { $('cap-v-cuenta').textContent = ''; aviso('No se pudo abrir la captura: ' + e.message); }
+  }
+  function filtrarVisor() {
+    const q = $('cap-v-filtro').value.trim().toLowerCase(), sinCopias = $('cap-v-dup').checked;
+    return visor.paquetes.filter((p) => (!sinCopias || !p.copia) && (!q || [p.src, p.dst, p.proto, p.info].some((x) => String(x).toLowerCase().includes(q))));
+  }
+  function pintarVisor() {
+    if (!visor) return;
+    const l = filtrarVisor();
+    $('cap-v-cuenta').textContent = l.length + ' de ' + visor.paquetes.length + ' paquetes';
+    const filas = l.slice(0, visorLimite).map((p) => h('tr', { class: 'clic', on: { click: () => detalleVisor(p) } },
+      h('td', { class: 'num' }, p.n), h('td', { class: 'num', 'data-v': p.t }, p.t.toFixed(3)), h('td', { class: 'mono' }, p.src), h('td', { class: 'mono' }, p.dst),
+      h('td', null, p.proto), h('td', { class: 'num' }, p.largo), h('td', null, p.info)));
+    llenar('cap-v-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, 'Ningún paquete coincide.'))]));
+    $('cap-v-mas').replaceChildren(...(l.length > visorLimite ? [boton('Mostrar 1000 más (' + (l.length - visorLimite) + ' sin mostrar)', () => { visorLimite += 1000; pintarVisor(); })] : []));
+  }
+  function detalleVisor(p) {
+    const b = visor.u8.subarray(p.ini, p.ini + Math.min(p.cap, 2048)), lineas = [];
+    for (let i = 0; i < b.length; i += 16) {
+      const f = b.subarray(i, i + 16);
+      lineas.push(i.toString(16).padStart(4, '0') + '  ' + [...f].map((x) => x.toString(16).padStart(2, '0')).join(' ').padEnd(48) + '  ' + [...f].map((x) => (x >= 32 && x < 127 ? String.fromCharCode(x) : '.')).join(''));
+    }
+    $('cap-v-detalle').textContent = 'Paquete ' + p.n + ' · ' + p.largo + ' bytes (' + p.cap + ' guardados) · ' + p.t.toFixed(6) + ' s\n' + p.capas.join('\n') + (p.info ? '\n' + p.proto + ' · ' + p.info : '') + '\n\n' + lineas.join('\n') + (p.cap > 2048 ? '\n…' : '');
+  }
+  let visorTimer = null;
+  $('cap-v-filtro').addEventListener('input', () => { clearTimeout(visorTimer); visorTimer = setTimeout(() => { visorLimite = 1000; pintarVisor(); }, 200); });
+  $('cap-v-dup').addEventListener('change', () => { visorLimite = 1000; pintarVisor(); });
+  $('cap-v-cerrar').addEventListener('click', () => { visor = null; $('cap-visor').hidden = true; llenar('cap-v-tabla'); });
   // Gráfica de tráfico por aplicación: el usuario elige qué series ver (se recuerda) y si mira total, descarga o subida.
   const TODO = 'Todo el tráfico';
   let selGraf = null, medidaGraf = 't';
@@ -820,6 +1042,7 @@
     const filaRef = (o) => h('tr', null, h('td', null, o.region), h('td', null, o.ciudad), medidoEn(o), ...celdasPing(o.resultado), acciones(o));
     llenar('j-lol', ...refs.filter((o) => o.juego === 'League of Legends').map(filaRef));
     llenar('j-val', ...refs.filter((o) => o.juego === 'Valorant').map(filaRef));
+    llenar('j-fn', ...refs.filter((o) => o.juego === 'Fortnite').map(filaRef));
     const vivo = (j.enVivo || []).map((o) => h('tr', null, h('td', null, o.juego), h('td', { class: 'mono' }, o.host + ':' + o.puerto), ...celdasPing(o.resultado), acciones(o)));
     llenar('j-vivo', ...(vivo.length ? vivo : [h('tr', null, h('td', { class: 'vacio', colSpan: 10 }, 'Abre una partida de League of Legends, Valorant, Counter-Strike 2, Dota 2, Fortnite, Rocket League, Apex Legends u Overwatch 2 y su servidor aparecerá aquí. Algunos servidores de juego no responden ping.'))]));
     const pr = (j.propios || []).map((o) => h('tr', null, h('td', { class: 'mono' }, o.host), ...celdasPing(o.resultado), acciones(o)));
@@ -837,32 +1060,75 @@
   $('j-host').addEventListener('keydown', (e) => { if (e.key === 'Enter') medirHost(); });
 
   // ---------- Exposición ----------
+  const NIVEL = { normal: ['normal', 'ok'], revisar: ['revisar', 'pir'], riesgo: ['riesgo', 'mal'] };
+  const etqNivel = (n) => { const x = NIVEL[n] || [n, '']; return h('span', { class: 'etq ' + x[1] }, x[0]); };
   function pintarExp(x) {
     $('x-tunel').replaceChildren(
       h('div', { class: 'dato' }, h('span', null, 'Con los datos del celular'), x.tunel ? h('span', { class: 'ok-t' }, 'cerrada') : h('span', { class: 'tenue' }, 'sin usar ahora')),
       h('div', { class: 'dato' }, h('span', null, 'Conexiones entrantes ahora'), h('span', { class: (x.entrantes || []).length ? 'medio-t num' : 'num' }, String((x.entrantes || []).length))),
-      h('div', { class: 'dato' }, h('span', null, 'Puertos abiertos a la red'), h('span', { class: 'num' }, String((x.abiertos || []).length))));
+      h('div', { class: 'dato' }, h('span', null, 'Puertos que reciben conexiones'), h('span', { class: 'num' }, String((x.abiertos || []).length))),
+      h('div', { class: 'dato' }, h('span', null, 'Para revisar'), h('span', { class: 'num' }, String((x.abiertos || []).filter((a) => a.nivel !== 'normal').length))));
     $('x-fw').replaceChildren(...((x.cortafuegos || []).length ? x.cortafuegos.map((f) => h('div', { class: 'dato' },
       h('span', null, { Domain: 'Dominio', Private: 'Privado', Public: 'Público' }[f.perfil] || f.perfil),
       h('span', { class: f.activo ? 'ok-t' : 'mal-t' }, f.activo ? 'activo' : 'apagado'))) : [h('div', { class: 'tenue' }, 'Sin datos del cortafuegos.')]));
     const ent = (x.entrantes || []).map((e) => h('tr', null, h('td', { class: 'mono' }, e.desde), h('td', { class: 'num' }, e.puerto), h('td', null, e.programa)));
     llenar('x-entrantes', ...(ent.length ? ent : [h('tr', null, h('td', { class: 'vacio', colSpan: 3 }, 'Ningún equipo está conectado a tu PC.'))]));
     const ab = (x.abiertos || []).map((a) => h('tr', null, h('td', null, h('span', { class: 'etq ' + (a.proto === 'UDP' ? 'est' : '') }, a.proto)),
-      h('td', { class: 'num' }, a.puerto), h('td', { class: 'mono' }, a.dir), h('td', null, a.programa)));
-    llenar('x-abiertos', ...(ab.length ? ab : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'No hay puertos abiertos a la red.'))]));
+      h('td', { class: 'num' }, a.puerto), h('td', { class: 'mono' }, a.dir), h('td', null, a.programa), h('td', null, a.que || h('span', { class: 'tenue' }, 'sin descripción')),
+      h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[a.nivel] }, etqNivel(a.nivel)), h('td', null, a.consejo || (a.nivel === 'revisar' ? 'Escucha en todas las redes: si no reconoces el programa, ciérralo o desinstálalo.' : ''))));
+    llenar('x-abiertos', ...(ab.length ? ab : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, 'No hay puertos abiertos a la red.'))]));
+    const sal = x.salida || [];
+    $('x-salida-nota').textContent = (x.salidaTotal || 0) + ' sockets UDP en los puertos que Windows reparte para salir (' + (x.rango || '') + '). Cada consulta DNS, llamada, juego o conexión QUIC abre uno y se cierra al terminar; no aceptan conexiones nuevas desde internet. Con el monitoreo encendido, sing-box (el túnel de TetherLibre) es quien los abre en nombre de los demás programas, por eso aparece con muchos.';
+    $('x-salida').replaceChildren(...sal.map((o) => h('div', { class: 'dato' }, h('span', null, o.programa), h('span', { class: 'num' }, String(o.n)))));
+  }
+  let revDatos = null;
+  $('x-rev-todos').addEventListener('change', () => pintarRev(revDatos));
+  $('x-revisar').addEventListener('click', async () => { try { await api('seguridad', {}); $('x-rev-resumen').textContent = 'Revisando… (baja las listas de malware y revisa la firma de cada programa; tarda un minuto)'; } catch (e) { aviso(e.message); } });
+  function pintarRev(d) {
+    revDatos = d; if (!d) return;
+    const r = d.resultado;
+    $('x-revisar').disabled = d.estado === 'revisando';
+    if (!r) { $('x-rev-resumen').textContent = d.estado === 'revisando' ? 'Revisando… tarda un minuto.' : 'Sin revisar todavía.'; return; }
+    $('x-rev-resumen').textContent = (d.estado === 'revisando' ? 'Revisando de nuevo… · ' : '') + 'Revisado el ' + fechaCorta(r.t) + ' (' + r.periodo + '). ' + r.resumen;
+    $('x-rev-resumen').className = /riesgo/.test(r.resumen) ? 'mal-t' : /revisar/.test(r.resumen) ? 'medio-t' : 'ok-t';
+    $('x-rev-listas').replaceChildren(...(r.listas || []).map((l) => h('div', { class: 'dato' }, h('span', null, l.nombre),
+      h('span', { class: l.entradas ? 'num' : 'mal-t' }, l.entradas ? l.entradas + ' entradas · ' + l.actualizada : 'no disponible' + (l.error ? ': ' + l.error : '')))));
+    const de = [...(r.destinos || []).map((x) => h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, ''), h('td', null, 'Aparece en ' + x.lista), h('td', null, etqNivel(x.nivel)))),
+      ...(r.senales || []).map((x) => h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, x.app), h('td', null, x.motivo), h('td', null, etqNivel(x.nivel))))];
+    llenar('x-rev-destinos', ...(de.length ? de : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'Ningún destino aparece en las listas de malware ni hay señales de minería o Tor.'))]));
+    const todos = $('x-rev-todos').checked, pr = (r.programas || []).filter((p) => todos || p.nivel !== 'normal');
+    llenar('x-rev-programas', ...(pr.length ? pr.map((p) => h('tr', null, h('td', null, p.app), h('td', { class: 'mono' }, p.ruta), h('td', null, p.firma === 'Valid' ? 'válida' : p.firma === 'NotSigned' ? 'sin firma' : p.firma),
+      h('td', null, p.editor), h('td', { class: 'num', 'data-v': p.mb }, nf1.format(p.mb) + ' MB'), h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[p.nivel] }, etqNivel(p.nivel), (p.motivos || []).length ? h('span', { class: 'ruta' }, p.motivos.join(' · ')) : null)))
+      : [h('tr', null, h('td', { class: 'vacio', colSpan: 6 }, (r.programas || []).length ? 'Todos los programas están firmados y en carpetas normales. Marca «Mostrar todos» para verlos.' : 'Sin programas registrados.'))]));
   }
 
   // ---------- Registro ----------
-  const filtroReg = segmentado('reg-filtro', () => pintarReg());
-  let eventos = [];
+  const filtroReg = segmentado('reg-filtro', () => cargarReg(true));
+  let eventos = [], regTotal = 0, regPrimero = '', regMas = false;
   const ETQ = { seguridad: 'pir', error: 'mal', aviso: 'est', info: '' };
+  let regTimer = null;
+  $('reg-buscar').addEventListener('input', () => { clearTimeout(regTimer); regTimer = setTimeout(() => cargarReg(true), 300); });
+  function rutaReg(desde) { return 'registro?tipo=' + encodeURIComponent(filtroReg() || '') + '&q=' + encodeURIComponent($('reg-buscar').value.trim()) + '&desde=' + desde; }
+  async function cargarReg(reiniciar) {
+    // Se refresca solo la primera página; si se cargaron más, se dejan quietas hasta cambiar el filtro.
+    if (!reiniciar && regMas) return;
+    try {
+      const r = await api(rutaReg(0));
+      eventos = r.lista || []; regTotal = r.total || 0; regPrimero = r.primero || ''; if (reiniciar) regMas = false;
+      pintarReg();
+    } catch (e) { if (reiniciar) aviso('No se pudo leer el registro: ' + e.message); }
+  }
+  async function masReg() {
+    try { const r = await api(rutaReg(eventos.length)); eventos = eventos.concat(r.lista || []); regTotal = r.total || regTotal; regMas = true; pintarReg(); }
+    catch (e) { aviso('No se pudo leer el registro: ' + e.message); }
+  }
+  const fechaReg = (t) => t ? String(t).slice(8, 10) + '/' + String(t).slice(5, 7) + ' ' + String(t).slice(11, 19) : '';
   function pintarReg() {
-    const f = filtroReg();
-    const lista = eventos.filter((e) => !f || e.tipo === f);
-    $('reg-cuenta').textContent = lista.length + ' eventos';
-    $('reg-lista').replaceChildren(...(lista.length ? lista.map((e) => h('div', { class: 'ev' },
-      h('time', null, hora(e.t)), h('span', null, h('span', { class: 'etq ' + (ETQ[e.tipo] || '') }, e.tipo)), h('span', null, e.msg)))
+    $('reg-cuenta').textContent = regTotal + ' eventos' + (regPrimero ? ' desde el ' + fechaCorta(regPrimero) : '');
+    $('reg-lista').replaceChildren(...(eventos.length ? eventos.map((e) => h('div', { class: 'ev' },
+      h('time', null, fechaReg(e.t)), h('span', null, h('span', { class: 'etq ' + (ETQ[e.tipo] || '') }, e.tipo)), h('span', null, e.msg)))
       : [h('div', { class: 'ev' }, h('span'), h('span'), h('span', { class: 'tenue' }, 'Sin eventos.'))]));
+    $('reg-mas').replaceChildren(...(eventos.length < regTotal ? [boton('Cargar 500 más (' + (regTotal - eventos.length) + ' anteriores)', masReg)] : []));
   }
 
   // ---------- Ajustes ----------
@@ -950,11 +1216,16 @@
       if (vista === 'panel') { const r = await api('apps?rango=' + encodeURIComponent(topPeriodo.valor())); cargaVista = r.cargando || 0; pintarTop(r.lista || [], cargaVista); }
       else if (vista === 'apps') { const r = await api('apps?rango=' + encodeURIComponent(appsPeriodo.valor())); apps = r.lista || []; cargaVista = r.cargando || 0; pintarApps(); }
       else if (vista === 'conexiones') { cons = await api('conexiones'); pintarCon(); }
-      else if (vista === 'servidores') { const r = await api('servidores?rango=' + encodeURIComponent(srvPeriodo.valor())); srvs = r.lista || []; cargaVista = r.cargando || 0; pintarSrv(); }
+      else if (vista === 'servidores') {
+        const rg = encodeURIComponent(srvPeriodo.valor());
+        const [r, a] = await Promise.all([api('servidores?rango=' + rg + '&app=' + encodeURIComponent(srvApp)), api('apps?rango=' + rg)]);
+        llenarSelApps('srv-app', (a.lista || []).filter((x) => x.u + x.d > 0).map((x) => x.app), srvApp);
+        srvs = r.lista || []; srvInfo = r; cargaVista = r.cargando || 0; pintarSrv();
+      }
       else if (vista === 'analisis') await cargarAn();
       else if (vista === 'juegos') { juegos = await api('juegos'); pintarJuegos(); }
-      else if (vista === 'exposicion') pintarExp(await api('expuesto'));
-      else if (vista === 'registro') { eventos = await api('registro'); pintarReg(); }
+      else if (vista === 'exposicion') { const [x, sg] = await Promise.all([api('expuesto'), api('seguridad')]); pintarExp(x); pintarRev(sg); }
+      else if (vista === 'registro') await cargarReg(false);
       if (avisoVista) { avisoVista = false; aviso(''); }
     } catch (e) {
       // Si una sección no carga, se dice en vez de dejarla vacía (la caída general la avisa refrescarEstado).

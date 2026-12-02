@@ -104,25 +104,30 @@
 
   <section class="vista" data-vista="conexiones" hidden>
     <div class="barra-herr">
-      <input class="buscar" id="con-buscar" type="search" placeholder="Filtrar por aplicación, servidor o IP" maxlength="80">
+      <select class="dia-sel" id="con-app" aria-label="Aplicación"><option value="">Todas las aplicaciones</option></select>
+      <div class="seg" id="con-vista"><button data-v="lista" aria-pressed="true">Lista</button><button data-v="grupos">Por aplicación</button></div>
+      <input class="buscar" id="con-buscar" type="search" placeholder="Filtrar por servidor, IP o puerto" maxlength="80">
       <span class="cuenta" id="con-cuenta"></span>
     </div>
     <div class="tabla-caja"><table>
       <thead><tr><th>Aplicación</th><th>Servidor</th><th>IP · puerto</th><th>Red</th><th>Protocolo</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Tiempo</th><th></th></tr></thead>
       <tbody id="con-tabla"></tbody>
     </table></div>
+    <div class="mas" id="con-mas"></div>
   </section>
 
   <section class="vista" data-vista="servidores" hidden>
     <div class="barra-herr">
       <div class="periodo" id="srv-periodo"></div>
-      <input class="buscar" id="srv-buscar" type="search" placeholder="Buscar servidor, IP o aplicación" maxlength="80">
+      <select class="dia-sel" id="srv-app" aria-label="Aplicación"><option value="">Todas las aplicaciones</option></select>
+      <input class="buscar" id="srv-buscar" type="search" placeholder="Buscar servidor, IP, puerto o aplicación" maxlength="80">
       <span class="cuenta" id="srv-cuenta"></span>
     </div>
     <div class="tabla-caja"><table>
-      <thead><tr><th>Servidor</th><th>IP</th><th>Aplicaciones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Último uso</th></tr></thead>
+      <thead><tr><th>Servidor</th><th>IP</th><th>Aplicaciones</th><th>Puertos</th><th>Protocolo</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Último uso</th></tr></thead>
       <tbody id="srv-tabla"></tbody>
     </table></div>
+    <div class="mas" id="srv-mas"></div>
   </section>
 
   <section class="vista" data-vista="analisis" hidden>
@@ -188,9 +193,24 @@
         </div>
       </div>
       <div class="tabla-caja"><table>
-        <thead><tr><th>Archivo</th><th class="num">Tamaño</th><th class="num">Fecha</th></tr></thead>
+        <thead><tr><th>Archivo</th><th class="num">Tamaño</th><th class="num">Fecha</th><th></th></tr></thead>
         <tbody id="cap-lista"></tbody>
       </table></div>
+      <div class="visor" id="cap-visor" hidden>
+        <div class="barra-herr">
+          <b id="cap-v-nombre"></b>
+          <input class="buscar" id="cap-v-filtro" type="search" placeholder="Filtrar: IP, puerto, protocolo o texto (tcp, udp, dns, tls, quic, icmp…)" maxlength="80">
+          <label class="tenue"><input type="checkbox" id="cap-v-dup" checked> Quitar copias repetidas</label>
+          <span class="cuenta" id="cap-v-cuenta"></span>
+          <button class="btn mini" id="cap-v-cerrar">Cerrar</button>
+        </div>
+        <div class="tabla-caja visor-lista"><table>
+          <thead><tr><th class="num">N.º</th><th class="num">Tiempo</th><th>Origen</th><th>Destino</th><th>Protocolo</th><th class="num">Largo</th><th>Información</th></tr></thead>
+          <tbody id="cap-v-tabla"></tbody>
+        </table></div>
+        <div class="mas" id="cap-v-mas"></div>
+        <pre class="visor-detalle" id="cap-v-detalle"></pre>
+      </div>
     </div>
   </section>
 
@@ -224,6 +244,13 @@
         </table></div>
       </div>
       <div class="c12">
+        <h2>Fortnite · servidores</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Región</th><th>Zona</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <tbody id="j-fn"></tbody>
+        </table></div>
+      </div>
+      <div class="c12">
         <h2>Otro servidor</h2>
         <div class="barra-herr">
           <input class="buscar" id="j-host" type="text" placeholder="IP o nombre del servidor" maxlength="253" spellcheck="false">
@@ -249,10 +276,34 @@
         </table></div>
       </div>
       <div class="c12">
-        <h2>Puertos abiertos a la red</h2>
+        <h2>Puertos que reciben conexiones</h2>
         <div class="tabla-caja"><table>
-          <thead><tr><th>Protocolo</th><th class="num">Puerto</th><th>Dirección</th><th>Programa</th></tr></thead>
+          <thead><tr><th>Protocolo</th><th class="num">Puerto</th><th>Dirección</th><th>Programa</th><th>Qué es</th><th>Estado</th><th>Qué hacer</th></tr></thead>
           <tbody id="x-abiertos"></tbody>
+        </table></div>
+      </div>
+      <div class="caja c12">
+        <h2>Conexiones de salida (no son puertos abiertos)</h2>
+        <p class="tenue" id="x-salida-nota"></p>
+        <div id="x-salida"></div>
+      </div>
+      <div class="caja c12">
+        <div class="graf-cab"><h2>Revisión de seguridad</h2><button class="btn" id="x-revisar">Revisar ahora</button></div>
+        <p id="x-rev-resumen" class="tenue">Sin revisar todavía.</p>
+        <div id="x-rev-listas"></div>
+      </div>
+      <div class="c12">
+        <h2>Destinos en listas de malware y señales</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Destino</th><th>Aplicación</th><th>Motivo</th><th>Estado</th></tr></thead>
+          <tbody id="x-rev-destinos"></tbody>
+        </table></div>
+      </div>
+      <div class="c12">
+        <div class="graf-cab"><h2>Programas que usaron la red</h2><label class="tenue"><input type="checkbox" id="x-rev-todos"> Mostrar todos</label></div>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Programa</th><th>Ubicación</th><th>Firma</th><th>Editor</th><th class="num">Consumo</th><th>Estado</th></tr></thead>
+          <tbody id="x-rev-programas"></tbody>
         </table></div>
       </div>
     </div>
@@ -263,9 +314,11 @@
       <div class="seg" id="reg-filtro">
         <button data-v="" aria-pressed="true">Todo</button><button data-v="seguridad">Seguridad</button><button data-v="error">Errores</button><button data-v="aviso">Avisos</button><button data-v="info">Información</button>
       </div>
+      <input class="buscar" id="reg-buscar" type="search" placeholder="Buscar en el registro" maxlength="80">
       <span class="cuenta" id="reg-cuenta"></span>
     </div>
     <div class="tabla-caja registro" id="reg-lista"></div>
+    <div class="mas" id="reg-mas"></div>
   </section>
 
   <section class="vista" data-vista="ajustes" hidden>

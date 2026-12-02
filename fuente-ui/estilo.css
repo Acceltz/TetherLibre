@@ -276,3 +276,17 @@ canvas.grafica.alta { height: 260px; }
 .an-panel td:not(.num) { max-width: 300px; }
 .an-panel td.num { overflow-wrap: normal; }
 .an-panel td.mono:not(.v6) { overflow-wrap: normal; white-space: nowrap; }
+
+/* 9h: registro con fecha, botones «mostrar más», visor de capturas y revisión de seguridad */
+.registro .ev { grid-template-columns: 128px 96px 1fr; }
+.mas { display: flex; justify-content: center; padding: 10px 0 4px; }
+.mas:empty { display: none; }
+.visor { margin-top: 16px; }
+.visor .barra-herr b { font-family: var(--mono); font-size: 12.5px; }
+.visor-lista { max-height: 52vh; }
+.visor-lista tr.clic { cursor: pointer; }
+.visor-lista tr.clic:hover td { background: var(--bg3, rgba(127,127,127,.08)); }
+.visor-detalle { margin: 10px 0 0; padding: 12px 14px; background: var(--bg2); border: 1px solid var(--linea); font: 12px/1.5 var(--mono); color: var(--tx2, inherit); white-space: pre; overflow: auto; max-height: 40vh; }
+.visor-detalle:empty { display: none; }
+#x-rev-resumen { margin: 4px 0 10px; }
+#x-salida { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0 24px; }

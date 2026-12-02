@@ -119,23 +119,38 @@ Panel         Estado, velocidad en vivo, consumo (total y por el celular), todas
 Aplicaciones  Consumo por programa con cualquier red y bloqueo de un programa
               para que no use los datos del celular.
 Conexiones    Cada conexión abierta: programa, servidor, IP, puerto, datos y botón
-              para cortarla.
-Servidores    Servidores y direcciones IP con los que habla el PC, con qué
-              programas y cuántos datos.
+              para cortarla. Se puede elegir una aplicación o verlas agrupadas por
+              aplicación.
+Servidores    Todos los servidores y direcciones IP con los que habla el PC: con
+              qué programas, puertos, protocolo, cuántas conexiones y cuántos
+              datos. Al elegir una aplicación muestra solo sus servidores y lo que
+              ella gastó con cada uno.
 Análisis      Gráfica por aplicación a elección (total, descarga o subida),
               protocolos reconocidos (TLS, QUIC, DNS, STUN, BitTorrent…),
               conversaciones, extremos, consultas DNS por programa y captura de
-              paquetes a .pcapng (se abre en Wireshark).
+              paquetes a .pcapng. Las capturas se ven en la propia app (botón
+              Ver): paquetes con origen, destino, protocolo e información (DNS,
+              sitio de TLS, HTTP, QUIC…), filtro y detalle en hexadecimal. También
+              se abren en Wireshark.
               Aplicaciones, Servidores, Análisis y el Panel se pueden ver de hoy,
               ayer, 7 días, 30 días, todo el historial o un día guardado. La
               gráfica muestra el tráfico en vivo, por hora (un día) o por día
               (varios días). Nada se pierde al cambiar el día.
 Juegos        Ping, mínimo, jitter, pérdida y picos a los servidores de League of
               Legends y Valorant (a equipos de la red de Riot en la ciudad de cada
-              servidor), a la partida en curso y a cualquier servidor; modo en vivo.
-Exposición    Quién puede entrar a tu PC: conexiones entrantes, puertos abiertos a
-              la red y estado del cortafuegos de Windows.
-Registro      Eventos de conexión, errores e intentos rechazados.
+              servidor), de Fortnite (a los puntos de ping que publica Epic Games
+              para cada región), a la partida en curso y a cualquier servidor;
+              modo en vivo.
+Exposición    Quién puede entrar a tu PC: conexiones entrantes, puertos que reciben
+              conexiones (con qué es cada uno y qué conviene hacer) y estado del
+              cortafuegos de Windows. Aparte cuenta las conexiones de salida UDP,
+              que no son puertos abiertos. Incluye la revisión de seguridad: firma
+              digital y carpeta de cada programa que usó la red, y los destinos de
+              los últimos 30 días comparados con listas públicas de servidores de
+              malware (abuse.ch). Corre sola al abrir y cada 6 horas, o con
+              Revisar ahora.
+Registro      Todo el registro guardado (no solo la sesión actual): eventos de
+              conexión, errores, avisos e intentos rechazados, con búsqueda.
 Ajustes       Monitoreo de red, modo discreto, DNS cifrado, tema claro u oscuro,
               iniciar con Windows, columnas de las tablas, acceso directo,
               historial y cierre. En todas las tablas: clic en un título para
