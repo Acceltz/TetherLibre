@@ -65,7 +65,15 @@ cualquier consumo del celular: eso no se puede evitar. Lo que TetherLibre evita 
 que el tráfico pase por el anclaje de Android (compartir datos), que el operador
 cuenta aparte y limita. Para eso:
   - Deja apagados el Anclaje USB y la Zona Wi-Fi del celular. Si alguno está
-    encendido, el Panel lo avisa en la tarjeta del celular.
+    encendido, el Panel lo avisa en la tarjeta del celular. Si el Anclaje USB se
+    enciende solo al conectar el cable, TetherLibre lo apaga (Ajustes > Apagar el
+    anclaje USB del celular). Para que no vuelva a encenderse: en el celular,
+    Opciones de desarrollador > Configuración USB predeterminada > Transferencia
+    de archivos o Sin transferencia de datos.
+  - Con los datos del celular en uso, la tarjeta del celular muestra lo que
+    gastó cada app del plan desde que se conectó: "TetherLibre (datos del PC)" es
+    lo del PC y "Compartir datos" lo que salió por anclaje o zona Wi-Fi (debe
+    quedar en cero).
   - Las apps del propio celular siguen consumiendo datos por su cuenta. En el
     celular, Ajustes > Uso de datos muestra el consumo de cada app; lo de
     TetherLibre suele aparecer como "Shell" y lo compartido por anclaje como
@@ -76,6 +84,8 @@ cuenta aparte y limita. Para eso:
     sube y baja. Mueve el celular cerca de una ventana si pasa eso.
   - Ajustes > Velocidad estable (activado) hace que los programas usen HTTPS
     normal en vez de QUIC, que se corta al pasar por el cable.
+  - Ajustes > Torrent por el celular: apagado, los programas de torrent (como
+    Vuze) no usan los datos del celular.
   - La red de la casa (router, Chromecast, impresoras) se sigue usando directo,
     no por el celular.
 

@@ -355,6 +355,15 @@
     const anclaje = c.anclaje || (c.modelo && usbPc ? 'Anclaje USB' : '');
     if (anclaje) filas.push(['Atención', h('span', { class: 'mal-t' }, 'El ' + anclaje + ' del celular está encendido. Apágalo: el operador lo cuenta como compartir datos y TetherLibre no lo necesita.')]);
     $('p-celular').replaceChildren(...filas.map(([a, b]) => h('div', { class: 'dato' }, h('span', null, a), h('span', null, b))));
+    const ca = est.celApps || {};
+    $('p-celapps').hidden = !ca.activo;
+    if (ca.activo) {
+      $('p-celapps-t').textContent = ca.error ? ca.error : ca.t ? 'actualizado ' + ca.t : 'leyendo…';
+      const l = ca.lista || [];
+      $('p-celapps-lista').replaceChildren(...(l.length ? l.map((x) => h('div', { class: 'dato' }, h('span', { class: x.uid === -5 ? 'mal-t' : null }, x.app),
+        h('span', { class: 'num' + (x.uid === -5 ? ' mal-t' : '') }, bytes(x.d + x.u))))
+        : [h('div', { class: 'tenue' }, ca.t ? 'Sin consumo de datos móviles desde que se conectó.' : 'El primer dato llega en un minuto.')]));
+    }
 
     const s = est.seguridad || {};
     const dnsN = { cloudflare: 'Cloudflare', google: 'Google', quad9: 'Quad9' }[est.ajustes.dns] || est.ajustes.dns;
@@ -858,6 +867,8 @@
     if (!est) return;
     const sw = $('aj-discreto'); sw.setAttribute('aria-checked', est.ajustes.discreto ? 'true' : 'false');
     $('aj-quic').setAttribute('aria-checked', est.ajustes.quicTcp !== false ? 'true' : 'false');
+    $('aj-anclaje').setAttribute('aria-checked', est.ajustes.apagarAnclaje !== false ? 'true' : 'false');
+    $('aj-torrent').setAttribute('aria-checked', est.ajustes.torrentCel !== false ? 'true' : 'false');
     $('aj-monitoreo').setAttribute('aria-checked', est.ajustes.monitoreo ? 'true' : 'false');
     const ini = est.inicio || {};
     $('aj-inicio').setAttribute('aria-checked', ini.activo && ini.esta ? 'true' : 'false');
@@ -871,6 +882,12 @@
   }
   $('aj-discreto').addEventListener('click', async () => {
     try { await api('ajustes', { discreto: !est.ajustes.discreto }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-anclaje').addEventListener('click', async () => {
+    try { await api('ajustes', { apagarAnclaje: est.ajustes.apagarAnclaje === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-torrent').addEventListener('click', async () => {
+    try { await api('ajustes', { torrentCel: est.ajustes.torrentCel === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
   });
   $('aj-quic').addEventListener('click', async () => {
     try { await api('ajustes', { quicTcp: est.ajustes.quicTcp === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
@@ -943,7 +960,12 @@
     }
     finally { ocupado = false; }
   }
-  const reloj = setInterval(() => { refrescarEstado(); refrescarVista(false); cargarHistorial(false); }, 1000);
+  // Con la ventana escondida junto al reloj, el panel solo pregunta el estado cada 5 s (la ventana mantiene vivo el motor).
+  let ultOculto = 0;
+  const reloj = setInterval(() => {
+    if (document.hidden) { if (Date.now() - ultOculto < 5000) return; ultOculto = Date.now(); refrescarEstado(); return; }
+    refrescarEstado(); refrescarVista(false); cargarHistorial(false);
+  }, 1000);
   window.addEventListener('resize', () => est && dibujar(est.serieD || [], est.serieU || []));
   ir('panel');
   refrescarEstado();

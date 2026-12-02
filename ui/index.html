@@ -68,6 +68,10 @@
       <div class="caja c6">
         <h2>Celular</h2>
         <div id="p-celular"></div>
+        <div id="p-celapps" hidden>
+          <div class="graf-cab"><h2>Consumo del celular desde que se conectó</h2><span class="tenue" id="p-celapps-t"></span></div>
+          <div id="p-celapps-lista"></div>
+        </div>
       </div>
       <div class="caja c6">
         <h2>Protección</h2>
@@ -273,12 +277,20 @@
           <button class="interruptor" id="aj-monitoreo" role="switch" aria-checked="true" aria-label="Monitoreo de red"></button>
         </div>
         <div class="ajuste">
-          <div><b>Modo discreto</b><p>Con los datos del celular, bloquea Windows Update y la telemetría de Windows.</p></div>
+          <div><b>Modo discreto</b><p>Con los datos del celular, bloquea Windows Update y la telemetría de Windows, y contesta en el PC la prueba de internet de Windows para que no salga por el celular.</p></div>
           <button class="interruptor" id="aj-discreto" role="switch" aria-checked="false" aria-label="Modo discreto"></button>
         </div>
         <div class="ajuste">
           <div><b>Velocidad estable</b><p>Con los datos del celular, los programas usan HTTPS normal en vez de QUIC (HTTP/3), que se corta y se vuelve lento al pasar por el cable USB.</p></div>
           <button class="interruptor" id="aj-quic" role="switch" aria-checked="true" aria-label="Velocidad estable"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Apagar el anclaje USB del celular</b><p>Si el celular enciende el anclaje USB al conectar el cable, TetherLibre lo apaga (el operador lo cuenta como compartir datos). El cable se reconecta un instante.</p></div>
+          <button class="interruptor" id="aj-anclaje" role="switch" aria-checked="true" aria-label="Apagar el anclaje USB del celular"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Torrent por el celular</b><p>Permite programas de torrent (por ejemplo Vuze) con los datos del celular. Apagado, se bloquean y no gastan el plan.</p></div>
+          <button class="interruptor" id="aj-torrent" role="switch" aria-checked="true" aria-label="Torrent por el celular"></button>
         </div>
         <div class="ajuste">
           <div><b>DNS cifrado</b><p>Con los datos del celular, los nombres se resuelven por HTTPS a través del celular.</p></div>
