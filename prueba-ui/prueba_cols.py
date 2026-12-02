@@ -58,6 +58,13 @@ def graf_hist(rango):
       'apps':[{'app':n,'d':f*1e8,'u':f*1e7,'sd':[f*(4e6+3e6*math.sin(i/3)) for i in range(24)],'su':[f*3e5]*24} for f,n in [(3,'Vuze.exe'),(2,'chrome.exe'),(1,'Discord.exe')]]}
 RUTAS={'/api/historial':HIST,'/api/dns':DNS,'/api/captura':CAP,'/api/juegos':juegos,'/api/estado':estado,'/api/apps':apps,'/api/conexiones':cons,'/api/servidores':srv,'/api/expuesto':exp,'/api/registro':reg}
 errores=[]
+# Navegación 9l: seis secciones; Tráfico y Seguridad con fila de pestañas.
+GRUPO={'panel':'panel','apps':'apps','conexiones':'trafico','servidores':'trafico','analisis':'trafico','juegos':'juegos','exposicion':'seguridad','reglas':'seguridad','registro':'seguridad','ajustes':'ajustes'}
+def ir(pg, v):
+    base=v.split(':')[0]; g=GRUPO[base]
+    pg.click(f'.nav button[data-ir="{g}"]')
+    if g in ('trafico','seguridad'):
+        pg.click('#subnav button[data-v="%s"]' % (v if ':' in v or base!='analisis' else 'analisis:grafica'))
 def manejar(route, request):
     from urllib.parse import urlparse
     u=urlparse(request.url); p=u.path
@@ -93,19 +100,19 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(1500); pg.screenshot(path='01b-panel-monitor.png')
     estado.update({'fase':'conectado','quiere':True,'modo':'celular','red':'Datos del celular por USB','celSesion':{'u':48_300_000,'d':1_243_000_000}})
     for v,n in [('apps','02-apps'),('conexiones','03-conexiones'),('servidores','04-servidores'),('exposicion','05-exposicion'),('registro','06-registro'),('ajustes','07-ajustes')]:
-        pg.click(f'.nav button[data-ir="{v}"]'); pg.wait_for_timeout(900); pg.screenshot(path=n+'.png')
-    pg.click('.nav button[data-ir="ajustes"]'); pg.click('#aj-tema button[data-v="claro"]'); pg.click('.nav button[data-ir="panel"]'); pg.wait_for_timeout(900); pg.screenshot(path='08-panel-claro.png')
+        ir(pg,v); pg.wait_for_timeout(900); pg.screenshot(path=n+'.png')
+    ir(pg,'ajustes'); pg.click('#aj-tema button[data-v="claro"]'); ir(pg,'panel'); pg.wait_for_timeout(900); pg.screenshot(path='08-panel-claro.png')
     # XSS: nombre de host malicioso no debe ejecutarse
     cons.append({"id":"x","app":"<img src=x onerror=alert(1)>","ruta":"","host":"<script>alert(2)</script>","ip":"1.1.1.1","puerto":"80","red":"tcp","u":1,"d":1,"inicio":""})
-    pg.click('.nav button[data-ir="conexiones"]'); pg.wait_for_timeout(1500)
+    ir(pg,'conexiones'); pg.wait_for_timeout(1500)
     print('XSS como texto:', pg.locator('td', has_text='<script>alert(2)</script>').count()>0, '| img inyectada:', pg.locator('#con-tabla img').count())
-    pg.click('.nav button[data-ir="ajustes"]'); pg.wait_for_timeout(500); pg.screenshot(path='09-ajustes-app.png')
+    ir(pg,'ajustes'); pg.wait_for_timeout(500); pg.screenshot(path='09-ajustes-app.png')
     print('acceso directo visible:', pg.locator('#aj-acceso-fila').is_visible())
     pg.click('#aj-acceso'); pg.click('#aj-salir'); pg.click('#aj-salir'); pg.wait_for_timeout(400)
     print('mensajes a la ventana:', pg.evaluate('window.__msgs'))
     pg.click('#aj-tema button[data-v="oscuro"]') if pg.locator('#aj-tema').is_visible() else None
         # Columnas: ordenar por Total, invertir, mover y recordar
-    pg.click('.nav button[data-ir="apps"]'); pg.wait_for_timeout(900)
+    ir(pg,'apps'); pg.wait_for_timeout(900)
     cab=lambda tb: pg.eval_on_selector(f'#{tb}', "t=>[...t.closest('table').tHead.rows[0].cells].map(c=>c.textContent)")
     col1=lambda: pg.eval_on_selector_all('#apps-tabla tr', "rs=>rs.map(r=>r.cells[0].textContent.split('C:')[0])")
     pg.click('xpath=//th[normalize-space()="Total"]'); pg.wait_for_timeout(300); print('Total asc :', col1()[:3])
@@ -114,29 +121,29 @@ with sync_playwright() as pw:
     pg.drag_and_drop('xpath=//th[normalize-space()="Total"]', 'xpath=//th[normalize-space()="Aplicación"]'); pg.wait_for_timeout(300)
     print('Encabezados tras mover:', cab('apps-tabla'))
     print('Primera fila tras mover:', pg.eval_on_selector('#apps-tabla tr', "r=>[...r.cells].map(c=>c.textContent.slice(0,12))"))
-    pg.reload(); pg.wait_for_timeout(1500); pg.click('.nav button[data-ir="apps"]'); pg.wait_for_timeout(900)
+    pg.reload(); pg.wait_for_timeout(1500); ir(pg,'apps'); pg.wait_for_timeout(900)
     print('Tras recargar:', cab('apps-tabla'), '| aria-sort Total:', pg.get_attribute('xpath=//th[normalize-space()="Total"]','aria-sort'))
-    pg.click('.nav button[data-ir="juegos"]'); pg.wait_for_timeout(1300); pg.screenshot(path='11-juegos.png', full_page=True)
+    ir(pg,'juegos'); pg.wait_for_timeout(1300); pg.screenshot(path='11-juegos.png', full_page=True)
     pg.click('xpath=(//tbody[@id="j-lol"]/ancestor::table//th[normalize-space()="Mediana"])'); pg.wait_for_timeout(300)
     print('LoL por mediana:', pg.eval_on_selector_all('#j-lol tr', "rs=>rs.map(r=>r.cells[0].textContent)"))
     print('Control:', pg.text_content('#j-control'))
     print('chispas:', pg.locator('svg.chispa').count(), 'perdidas rojas:', pg.locator('circle.chispa-p').count())
-    pg.click('.nav button[data-ir="ajustes"]'); pg.click('#aj-columnas'); pg.click('.nav button[data-ir="apps"]'); pg.wait_for_timeout(900)
+    ir(pg,'ajustes'); pg.click('#aj-columnas'); ir(pg,'apps'); pg.wait_for_timeout(900)
     print('Tras restablecer:', cab('apps-tabla'))
-    pg.click('.nav button[data-ir="conexiones"]'); pg.wait_for_timeout(900); print('Conexiones cab:', cab('con-tabla'))
-    pg.click('.nav button[data-ir="analisis"]'); pg.wait_for_timeout(1500); pg.screenshot(path='12-grafica.png')
+    ir(pg,'conexiones'); pg.wait_for_timeout(900); print('Conexiones cab:', cab('con-tabla'))
+    ir(pg,'analisis'); pg.wait_for_timeout(1500); pg.screenshot(path='12-grafica.png')
     pg.click('#an-selector summary'); pg.wait_for_timeout(300); pg.click('xpath=//label[contains(@class,"opcion")][.//span[text()="Todo el tráfico"]]'); pg.wait_for_timeout(400)
     pg.click('#an-medida button[data-v="d"]'); pg.wait_for_timeout(400); pg.screenshot(path='12b-grafica-selector.png', full_page=True)
     print('series visibles:', pg.locator('#an-leyenda .item').count(), '| guardado:', pg.evaluate("localStorage.getItem('tl-grafica')"))
-    for v in ['protocolos','conversaciones','extremos','dns','captura']:
-        pg.click(f'#an-sub button[data-v="{v}"]'); pg.wait_for_timeout(900); pg.screenshot(path=f'13-{v}.png')
+    for v in ['protocolos','conversaciones','dns','captura']:
+        ir(pg,'analisis:'+v); pg.wait_for_timeout(900); pg.screenshot(path=f'13-{v}.png')
     print('DNS filas:', pg.locator('#an-dns tr').count(), '| captura:', pg.text_content('#cap-estado'), '| detener activo:', pg.is_enabled('#cap-detener'))
     # Auditoría: foco en el selector, aria de la gráfica, Alt+flechas, aviso con cierre y estados del aviso de actualización
-    pg.click('#an-sub button[data-v="grafica"]'); pg.wait_for_timeout(600)
+    ir(pg,'analisis:grafica'); pg.wait_for_timeout(600)
     if not pg.locator('#an-selector[open]').count(): pg.click('#an-selector summary')
     pg.focus('#an-sel-lista input >> nth=1'); pg.keyboard.press('Space'); pg.wait_for_timeout(2600)
     print('foco sigue en la lista:', pg.evaluate("document.activeElement && document.activeElement.closest('#an-sel-lista') !== null"), '| aria gráfica:', (pg.get_attribute('#an-canvas','aria-label') or '')[:60])
-    pg.click('.nav button[data-ir="apps"]'); pg.wait_for_timeout(700)
+    ir(pg,'apps'); pg.wait_for_timeout(700)
     pg.focus('xpath=//th[normalize-space()="Total"]'); pg.keyboard.press('Alt+ArrowLeft'); pg.wait_for_timeout(300)
     print('Alt+Izq mueve Total:', cab('apps-tabla'), '| foco en Total:', pg.evaluate("document.activeElement.textContent.trim()"))
     estado['actualizacion']=[{'archivo':'ui\\app.js','bytes':1000,'t':'2026-12-01T22:00:00'}]; pg.wait_for_timeout(1300)
@@ -149,14 +156,14 @@ with sync_playwright() as pw:
     pg.evaluate("document.getElementById('aviso-texto').textContent='prueba'; document.getElementById('aviso').hidden=false")
     pg.click('#aviso-cerrar'); print('aviso cerrado:', pg.is_hidden('#aviso'), '| role:', pg.get_attribute('#aviso','role'))
     # Historial
-    pg.click('.nav button[data-ir="panel"]'); pg.wait_for_timeout(1200)
+    ir(pg,'panel'); pg.wait_for_timeout(1200)
     print('barras historial:', pg.locator('#p-hist button').count(), '| resumen:', pg.text_content('#p-hist-resumen'))
     print('fechas eje:', pg.text_content('#p-hist-fechas'))
     pg.click('#p-hist button >> nth=-2'); pg.wait_for_timeout(900)
     print('top tras clic en ayer:', pg.text_content('#p-top-titulo'), '| primera app:', pg.text_content('#p-top .top-app >> nth=0'))
     print('barra marcada:', pg.get_attribute('#p-hist button >> nth=-2','aria-pressed'), '| select del top:', pg.eval_on_selector('#p-top-periodo select','s=>s.value'))
     pg.screenshot(path='14-panel-historial.png', full_page=True)
-    pg.click('.nav button[data-ir="apps"]'); pg.wait_for_timeout(700)
+    ir(pg,'apps'); pg.wait_for_timeout(700)
     pg.click('#apps-periodo button[data-v="ayer"]'); pg.wait_for_timeout(700)
     print('apps ayer:', pg.eval_on_selector_all('#apps-tabla tr', "rs=>rs.map(r=>r.textContent.slice(0,30))"))
     dias=pg.eval_on_selector_all('#apps-periodo option', "os=>os.map(o=>o.value+'|'+o.textContent)")
@@ -164,9 +171,9 @@ with sync_playwright() as pw:
     pg.select_option('#apps-periodo select', dias[3].split('|')[0]); pg.wait_for_timeout(700)
     print('botón marcado tras elegir día:', pg.eval_on_selector_all('#apps-periodo button[aria-pressed="true"]', "b=>b.map(x=>x.dataset.v)"), '| select activo:', pg.eval_on_selector('#apps-periodo select','s=>s.className'))
     pg.screenshot(path='15-apps-dia.png')
-    pg.click('.nav button[data-ir="servidores"]'); pg.wait_for_timeout(500); pg.click('#srv-periodo button[data-v="todo"]'); pg.wait_for_timeout(800)
+    ir(pg,'servidores'); pg.wait_for_timeout(500); pg.click('#srv-periodo button[data-v="todo"]'); pg.wait_for_timeout(800)
     print('servidores todo (cargando):', pg.text_content('#srv-cuenta'))
-    pg.click('.nav button[data-ir="analisis"]'); pg.wait_for_timeout(500); pg.click('#an-sub button[data-v="grafica"]'); pg.wait_for_timeout(500)
+    ir(pg,'analisis'); pg.wait_for_timeout(500); ir(pg,'analisis:grafica'); pg.wait_for_timeout(500)
     pg.click('#an-modo button[data-v="periodo"]'); pg.wait_for_timeout(900)
     print('gráfica hoy:', pg.text_content('#an-graf-titulo'), '| nota:', pg.text_content('#an-graf-nota'))
     pg.screenshot(path='16-grafica-hora.png')
@@ -174,9 +181,9 @@ with sync_playwright() as pw:
     print('gráfica 7d:', pg.text_content('#an-graf-titulo'), '| nota oculta:', pg.is_hidden('#an-graf-nota'))
     pg.screenshot(path='17-grafica-dias.png')
     pg.click('#an-modo button[data-v="vivo"]'); pg.wait_for_timeout(700); print('vivo:', pg.text_content('#an-graf-titulo'), '| periodo atenuado:', 'inactivo' in pg.get_attribute('#an-periodo','class'))
-    pg.click('#an-sub button[data-v="protocolos"]'); pg.wait_for_timeout(500); pg.click('#an-periodo button[data-v="30d"]'); pg.wait_for_timeout(800)
+    ir(pg,'analisis:protocolos'); pg.wait_for_timeout(500); pg.click('#an-periodo button[data-v="30d"]'); pg.wait_for_timeout(800)
     print('protocolos 30d filas:', pg.locator('#an-protos tr').count(), '| dns oculta periodo:', end=' ')
-    pg.click('#an-sub button[data-v="dns"]'); pg.wait_for_timeout(400); print(pg.is_hidden('#an-periodo'))
+    ir(pg,'analisis:dns'); pg.wait_for_timeout(400); print(pg.is_hidden('#an-periodo'))
     print('pedidos:', sorted(set(PEDIDOS)))
     b.close()
 print('ERRORES:', errores or 'ninguno')

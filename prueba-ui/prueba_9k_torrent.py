@@ -20,7 +20,7 @@ with sync_playwright() as pw:
     pg.on('pageerror', lambda e: err.append(str(e))); pg.on('console', lambda m: err.append(m.text) if m.type=='error' else None)
     pg.route('http://127.0.0.1:47800/**', manejar6)
     pg.goto('http://127.0.0.1:47800/#t='+'A'*43); pg.wait_for_timeout(1200)
-    pg.click('.nav button[data-ir="ajustes"]'); pg.wait_for_timeout(1200)
+    ir(pg,'ajustes'); pg.wait_for_timeout(1200)
     print('de fábrica:', pg.get_attribute('#aj-t-lan','aria-checked'), pg.get_attribute('#aj-t-ent','aria-checked'), repr(pg.input_value('#aj-t-lim')), '|', pg.text_content('#aj-t-estado'))
     pg.click('#aj-t-lan'); pg.wait_for_timeout(1300); pg.click('#aj-t-ent'); pg.wait_for_timeout(1300)
     pg.fill('#aj-t-lim','2000'); pg.press('#aj-t-lim','Enter'); pg.wait_for_timeout(1300)

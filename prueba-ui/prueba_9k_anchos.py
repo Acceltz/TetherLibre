@@ -15,20 +15,20 @@ with sync_playwright() as pw:
     pg.goto('http://127.0.0.1:47800/#t='+'A'*43); pg.wait_for_timeout(1200)
     antes={}
     for v in ['apps','conexiones','servidores','juegos','exposicion','ajustes']:
-        pg.click(f'.nav button[data-ir="{v}"]'); pg.wait_for_timeout(1300)
+        ir(pg,v); pg.wait_for_timeout(1300)
         for m in pg.evaluate(MED): antes[m['id']]=m['anchos']; print(v, m)
         pg.screenshot(path=f'/tmp/9k-{v}.png')
-    pg.click('.nav button[data-ir="analisis"]'); pg.wait_for_timeout(600)
-    for sub in ['protocolos','conversaciones','extremos','dns']:
-        pg.click(f'#an-sub button[data-v="{sub}"]'); pg.wait_for_timeout(1300)
+    ir(pg,'analisis'); pg.wait_for_timeout(600)
+    for sub in ['protocolos','conversaciones','dns']:
+        ir(pg,'analisis:'+sub); pg.wait_for_timeout(1300)
         for m in pg.evaluate(MED): antes[m['id']]=m['anchos']; print(sub, m)
     pg.screenshot(path='/tmp/9k-dns.png')
-    pg.click('#an-sub button[data-v="conversaciones"]'); pg.wait_for_timeout(1300); pg.screenshot(path='/tmp/9k-conv2.png')
+    ir(pg,'analisis:conversaciones'); pg.wait_for_timeout(1300); pg.screenshot(path='/tmp/9k-conv2.png')
     # Datos nuevos con textos largos: los anchos no deben cambiar
     cons.append({"id":"z","app":"programa-con-un-nombre-larguisimo-de-verdad.exe","ruta":"C:\\\\Users\\\\x\\\\AppData\\\\Local\\\\Programs\\\\carpeta-muy-larga\\\\otra\\\\mas\\\\programa.exe","host":"servidor.de.un.nombre.muy.pero.muy.largo.subdominio.ejemplo.cloudfront.net","ip":"2001:db8:20fa:ce00:1b:5af9:f100:93a1","puerto":"443","red":"tcp","u":1,"d":1,"inicio":"2026-12-01T18:59:00"})
     apps.append({"app":"programa-con-un-nombre-larguisimo-de-verdad.exe","ruta":"C:\\\\Users\\\\x\\\\AppData\\\\Local\\\\Programs\\\\carpeta-muy-larga\\\\otra\\\\mas\\\\programa.exe","u":1,"d":2,"activas":1,"bloqueada":False})
     for v in ['apps','conexiones']:
-        pg.click(f'.nav button[data-ir="{v}"]'); pg.wait_for_timeout(2500)
+        ir(pg,v); pg.wait_for_timeout(2500)
         for m in pg.evaluate(MED): print('tras datos largos', v, m['id'], 'iguales' if antes.get(m['id'])==m['anchos'] else 'CAMBIARON '+antes.get(m['id'],'')+' -> '+m['anchos'], 'desborda', m['desborda'], 'alto', m['alto'])
     pg.hover('#con-tabla tr:last-child td:nth-child(2)'); pg.wait_for_timeout(200)
     print('title servidor largo:', pg.get_attribute('#con-tabla tr:last-child td:nth-child(2)','title'))

@@ -13,13 +13,10 @@
   <nav class="nav" aria-label="Secciones">
     <button data-ir="panel"><i>01</i>Panel</button>
     <button data-ir="apps"><i>02</i>Aplicaciones</button>
-    <button data-ir="conexiones"><i>03</i>Conexiones</button>
-    <button data-ir="servidores"><i>04</i>Servidores</button>
-    <button data-ir="analisis"><i>05</i>Análisis</button>
-    <button data-ir="juegos"><i>06</i>Juegos</button>
-    <button data-ir="exposicion"><i>07</i>Exposición</button>
-    <button data-ir="registro"><i>08</i>Registro</button>
-    <button data-ir="ajustes"><i>09</i>Ajustes</button>
+    <button data-ir="trafico"><i>03</i>Tráfico</button>
+    <button data-ir="juegos"><i>04</i>Juegos</button>
+    <button data-ir="seguridad"><i>05</i>Seguridad</button>
+    <button data-ir="ajustes"><i>06</i>Ajustes</button>
   </nav>
   <div class="riel-pie">
     <div class="estado-mini"><span class="punto" id="mini-punto"></span><span id="mini-texto">Sin conexión con el servidor</span></div>
@@ -36,23 +33,18 @@
     </div>
   </header>
   <div class="aviso" id="aviso" role="alert" hidden><span id="aviso-texto"></span><button class="btn mini" id="aviso-ver" hidden>Ver y actuar</button><button class="aviso-cerrar" id="aviso-cerrar" aria-label="Cerrar aviso" title="Cerrar">×</button></div>
+  <div class="seg subnav" id="subnav" role="tablist" hidden></div>
   <div class="actualiza" id="actualiza" role="status" hidden><span id="actualiza-texto">Hay una versión nueva del motor de TetherLibre.</span><button class="btn mini" id="actualiza-btn">Reiniciar ahora</button></div>
 
   <section class="vista" data-vista="panel">
     <div class="rejilla">
-      <div class="caja firma c4">
+      <div class="caja c6">
         <h2>Estado</h2>
         <div class="estado-grande" id="p-fase">—</div>
         <div class="sub" id="p-mensaje"></div>
-        <div class="separa">
-          <div class="dato"><span>Red</span><span id="p-red">—</span></div>
-          <div class="dato"><span>Datos del celular</span><span id="p-cel-estado">apagados</span></div>
-          <div class="dato"><span>Celular · esta conexión</span><span class="num" id="p-cs">0</span></div>
-          <div class="dato"><span>Hoy · por el celular</span><span class="num" id="p-hc">0</span></div>
-          <div class="dato"><span>Hoy · todas las redes</span><span class="num" id="p-ht">0</span></div>
-        </div>
+        <div class="separa" id="p-estado"></div>
       </div>
-      <div class="caja firma c8">
+      <div class="caja c6 velocidad">
         <h2>Velocidad</h2>
         <div class="cifras">
           <div class="cifra baja"><small>Descarga</small><b id="p-vd">0</b></div>
@@ -146,7 +138,6 @@
 
   <section class="vista" data-vista="analisis" hidden>
     <div class="barra-herr">
-      <div class="seg" id="an-sub"><button data-v="grafica" aria-pressed="true">Gráfica</button><button data-v="protocolos">Protocolos</button><button data-v="conversaciones">Conversaciones</button><button data-v="extremos">Extremos</button><button data-v="mapa">Mapa</button><button data-v="dns">Consultas DNS</button><button data-v="captura">Captura</button></div>
       <div class="periodo" id="an-periodo"></div>
       <span class="cuenta" id="an-cuenta"></span>
     </div>
@@ -187,12 +178,6 @@
       <div class="tabla-caja"><table>
         <thead><tr><th>Protocolo</th><th>Red</th><th>IP · puerto</th><th>Servidor</th><th>Aplicaciones</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th class="num">Primera</th><th class="num">Última</th></tr></thead>
         <tbody id="an-conv"></tbody>
-      </table></div>
-    </div>
-    <div class="an-panel" data-sub="extremos" hidden>
-      <div class="tabla-caja"><table>
-        <thead><tr><th>IP</th><th>Nombres</th><th>Aplicaciones</th><th>Puertos</th><th>Protocolos</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th class="num">Última</th></tr></thead>
-        <tbody id="an-ext"></tbody>
       </table></div>
     </div>
     <div class="an-panel" data-sub="mapa" hidden>
@@ -348,6 +333,27 @@
     </div>
   </section>
 
+  <section class="vista" data-vista="reglas" hidden>
+    <div class="rejilla">
+      <div class="c12">
+        <div class="graf-cab"><h2>Reglas y bloqueos de TetherLibre</h2><button class="btn mini" id="reg-recargar">Actualizar</button></div>
+        <div class="barra-herr"><input class="buscar" id="dom-nuevo" type="text" placeholder="Bloquear un dominio (ej. ejemplo.com)" maxlength="200"><button class="btn" id="dom-agregar">Bloquear dominio</button></div>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Regla</th><th>Tipo</th><th>Dónde aplica</th><th></th></tr></thead>
+          <tbody id="aj-reglas"></tbody>
+        </table></div>
+      </div>
+      <div class="c12">
+        <h2>Límites por aplicación con el celular</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Programa</th><th class="num">MB por día</th><th class="num">Hoy</th><th></th></tr></thead>
+          <tbody id="aj-limapps"></tbody>
+        </table></div>
+        <p class="tenue">Se agregan desde Aplicaciones › Acciones. Al pasarse, el programa queda sin datos del celular hasta el día siguiente.</p>
+      </div>
+    </div>
+  </section>
+
   <section class="vista" data-vista="registro" hidden>
     <div class="barra-herr">
       <div class="seg" id="reg-filtro">
@@ -433,13 +439,6 @@
           <button class="btn peligro" id="aj-salir">Cerrar</button>
         </div>
       </div>
-      <div class="c12">
-        <h2>Aplicaciones sin acceso a los datos del celular</h2>
-        <div class="tabla-caja"><table>
-          <thead><tr><th>Programa</th><th></th></tr></thead>
-          <tbody id="aj-bloqueadas"></tbody>
-        </table></div>
-      </div>
       <div class="caja c6">
         <h2>Límite de datos del celular</h2>
         <div class="form-lim">
@@ -457,20 +456,6 @@
           <div><b>Programa nuevo usando internet</b><p>Avisa (en el panel y junto al reloj) la primera vez que un programa se conecta a internet.</p></div>
           <button class="interruptor" id="aj-nueva" role="switch" aria-checked="true" aria-label="Avisar programas nuevos"></button>
         </div>
-        <h2 class="separa-arriba">Límites por aplicación con el celular</h2>
-        <div class="tabla-caja"><table>
-          <thead><tr><th>Programa</th><th class="num">MB por día</th><th class="num">Hoy</th><th></th></tr></thead>
-          <tbody id="aj-limapps"></tbody>
-        </table></div>
-        <p class="tenue">Se agregan desde Aplicaciones › Acciones. Al pasarse, el programa queda sin datos del celular hasta el día siguiente.</p>
-      </div>
-      <div class="c12">
-        <div class="graf-cab"><h2>Reglas y bloqueos de TetherLibre</h2><button class="btn mini" id="reg-recargar">Actualizar</button></div>
-        <div class="barra-herr"><input class="buscar" id="dom-nuevo" type="text" placeholder="Bloquear un dominio (ej. ejemplo.com)" maxlength="200"><button class="btn" id="dom-agregar">Bloquear dominio</button></div>
-        <div class="tabla-caja"><table>
-          <thead><tr><th>Regla</th><th>Tipo</th><th>Dónde aplica</th><th></th></tr></thead>
-          <tbody id="aj-reglas"></tbody>
-        </table></div>
       </div>
     </div>
   </section>

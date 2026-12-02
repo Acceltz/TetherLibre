@@ -1,11 +1,11 @@
-TetherLibre · cómo rearmar (2026-12-02, motor 9k, ventana 2026.12.02.1)
+TetherLibre · cómo rearmar (2026-12-02, motor 9l, ventana 2026.12.02.2)
 
 Ventana (C#): mcs (Mono) contra 4.8-api y las DLL de WebView2 (paquete NuGet Microsoft.Web.WebView2, lib/net462):
   mcs -nostdlib -target:winexe -platform:x64 -optimize+ -out:TetherLibre.exe -win32icon:TetherLibre.ico \
     -r:$R/mscorlib.dll -r:$R/System.dll -r:$R/System.Core.dll -r:$R/System.Drawing.dll -r:$R/System.Windows.Forms.dll \
     -r:$L/Microsoft.Web.WebView2.Core.dll -r:$L/Microsoft.Web.WebView2.WinForms.dll TetherLibre.cs
   (R=/usr/lib/mono/4.8-api). La constante Version del .cs debe ser igual a $VersionApp de servidor.ps1.
-CSS: ui/app.css se arma con «python3 construir_css.py»: toma las fuentes incrustadas (IBM Plex Sans, JetBrains Mono, Bai Jamjuree, OFL)
+CSS: ui/app.css se arma con «python3 construir_css.py»: toma las fuentes incrustadas (Inter y JetBrains Mono, OFL)
   que ya trae ui/app.css y les pega fuente-ui/estilo.css. Nunca editar app.css a mano.
 Mapa: el mapa mundial va dentro de ui/app.js (const MAPA). Se genera con mapa/generar_mapa.py desde ne_110m_admin_0_countries.geojson
   de Natural Earth (dominio público): python3 mapa/generar_mapa.py ne110.geojson mapa.js y se pega el contenido en app.js.

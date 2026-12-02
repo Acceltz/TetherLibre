@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyTitle("TetherLibre")]
 [assembly: System.Reflection.AssemblyProduct("TetherLibre")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2026.12.2.1")]
+[assembly: System.Reflection.AssemblyFileVersion("2026.12.2.2")]
 
 namespace TetherLibre
 {
@@ -38,7 +38,7 @@ namespace TetherLibre
 
     static class Programa
     {
-        public const string Version = "2026.12.02.1";
+        public const string Version = "2026.12.02.2";
         // Con --bandeja (inicio con Windows) la ventana arranca oculta junto al reloj.
         public static bool EnBandeja, Reabriendo;
 
@@ -143,7 +143,7 @@ namespace TetherLibre
         {
             Text = "TetherLibre";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            BackColor = Color.FromArgb(10, 15, 28);
+            BackColor = Color.FromArgb(22, 24, 28);
             Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
             float esc = 1f; try { esc = Math.Max(1f, Nativo.GetDpiForSystem() / 96f); } catch { }
             Size = new Size(Math.Min((int)(1300 * esc), area.Width - 40), Math.Min((int)(880 * esc), area.Height - 40));
@@ -153,7 +153,7 @@ namespace TetherLibre
             if (Programa.EnBandeja) { Opacity = 0; ShowInTaskbar = false; }
 
             web.Dock = DockStyle.Fill;
-            web.DefaultBackgroundColor = Color.FromArgb(10, 15, 28);
+            web.DefaultBackgroundColor = Color.FromArgb(22, 24, 28);
             Controls.Add(web);
 
             var menu = new ContextMenuStrip();
@@ -196,7 +196,7 @@ namespace TetherLibre
             int titulo = oscuro ? 0x0024130d : 0x00f8f6f2; Nativo.DwmSetWindowAttribute(Handle, 35, ref titulo, 4);
             int texto = oscuro ? 0x00f2e9e4 : 0x00241e0f; Nativo.DwmSetWindowAttribute(Handle, 36, ref texto, 4);
             int borde = oscuro ? 0x004a2d22 : 0x00e4ded3; Nativo.DwmSetWindowAttribute(Handle, 34, ref borde, 4);
-            BackColor = oscuro ? Color.FromArgb(10, 15, 28) : Color.FromArgb(230, 237, 241);
+            BackColor = oscuro ? Color.FromArgb(22, 24, 28) : Color.FromArgb(230, 232, 236);
         }
 
         protected override void WndProc(ref Message m)
@@ -472,8 +472,8 @@ namespace TetherLibre
         void Pagina(string texto, bool conBoton)
         {
             bool oscuro = tema != "claro";
-            string fondo = oscuro ? "#0a0f1c" : "#e6edf1", tx = oscuro ? "#e4e9f2" : "#0f1e24", tx2 = oscuro ? "#97a3bf" : "#4d6470";
-            string acento = oscuro ? "#6fe0c5" : "#0e7c66", sobre = oscuro ? "#071a15" : "#ffffff", pirita = oscuro ? "#c8a85a" : "#8a6516";
+            string fondo = oscuro ? "#16181c" : "#e6e8ec", tx = oscuro ? "#ecf9fb" : "#1a1c20", tx2 = oscuro ? "#b0bac5" : "#4a5260";
+            string acento = oscuro ? "#1bd96a" : "#00af5c", sobre = oscuro ? "#0b2615" : "#ffffff", pirita = oscuro ? "#ffa347" : "#c76e00";
             string boton = conBoton
                 ? "<button onclick=\"window.chrome.webview.postMessage('reintentar')\">Volver a intentar</button>"
                 : "<div class=\"barra\"><i></i></div>";
@@ -484,7 +484,7 @@ namespace TetherLibre
                 "p{color:" + tx2 + ";margin:0 0 22px;line-height:1.5}" +
                 ".marca{width:44px;height:44px;margin:0 auto 18px;background:" + acento + ";clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,0 100%);position:relative}" +
                 ".marca:after{content:'';position:absolute;top:0;right:0;width:10px;height:10px;background:linear-gradient(225deg,transparent 45%," + pirita + " 45%," + pirita + " 60%,transparent 60%)}" +
-                "button{cursor:pointer;border:0;background:" + acento + ";color:" + sobre + ";font:600 13px 'Segoe UI',sans-serif;padding:9px 20px;border-radius:2px}" +
+                "button{cursor:pointer;border:0;background:" + acento + ";color:" + sobre + ";font:600 13px 'Segoe UI',sans-serif;padding:9px 20px;border-radius:10px}" +
                 ".barra{width:220px;height:2px;margin:0 auto;background:rgba(127,140,170,.25);overflow:hidden}" +
                 ".barra i{display:block;width:40%;height:100%;background:" + acento + ";animation:a 1.1s ease-in-out infinite}" +
                 "@keyframes a{from{transform:translateX(-100%)}to{transform:translateX(250%)}}" +

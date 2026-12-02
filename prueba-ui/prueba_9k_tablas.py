@@ -12,9 +12,9 @@ with sync_playwright() as pw:
     pg.route('http://127.0.0.1:47800/**', manejar3)
     pg.goto('http://127.0.0.1:47800/#t='+'A'*43); pg.wait_for_timeout(1200)
     # 5) restablecer por tabla
-    pg.click('.nav button[data-ir="apps"]'); pg.wait_for_timeout(1000)
+    ir(pg,'apps'); pg.wait_for_timeout(1000)
     pg.click('#apps-tabla >> xpath=ancestor::table//th[3]')  # ordenar por Descarga
-    pg.click('.nav button[data-ir="servidores"]'); pg.wait_for_timeout(1500)
+    ir(pg,'servidores'); pg.wait_for_timeout(1500)
     pg.click('#srv-tabla >> xpath=ancestor::table//th[7]'); pg.wait_for_timeout(200)
     print('guardadas antes:', pg.evaluate("Object.keys(JSON.parse(localStorage.getItem('tl-columnas')))"))
     pg.click('#srv-tabla >> xpath=ancestor::table//th[2]', button='right'); pg.wait_for_timeout(300)

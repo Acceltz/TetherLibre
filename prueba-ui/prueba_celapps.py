@@ -28,7 +28,7 @@ with sync_playwright() as pw:
     pg.goto('http://127.0.0.1:47800/#t='+'A'*43); pg.wait_for_timeout(1500)
     print('celapps:', pg.eval_on_selector_all('#p-celapps-lista .dato', "ds=>ds.map(d=>d.textContent)"), pg.text_content('#p-celapps-t'))
     pg.locator('#p-celular').locator('..').screenshot(path='/tmp/19-celapps.png')
-    pg.click('.nav button[data-ir="ajustes"]'); pg.wait_for_timeout(500)
+    ir(pg,'ajustes'); pg.wait_for_timeout(500)
     print('anclaje:', pg.get_attribute('#aj-anclaje','aria-checked'), 'torrent:', pg.get_attribute('#aj-torrent','aria-checked'))
     pg.click('#aj-anclaje'); pg.wait_for_timeout(300); pg.click('#aj-torrent'); pg.wait_for_timeout(400); print('POST:', POST)
     pg.locator('#aj-torrent').locator('xpath=ancestor::div[contains(@class,"caja")]').screenshot(path='/tmp/20-ajustes.png')

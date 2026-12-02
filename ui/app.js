@@ -72,10 +72,10 @@
 
   // ---------- API ----------
   let caido = false;
-  async function api(ruta, cuerpo) {
+  async function api(ruta, cuerpo, espera) {
     const op = { method: cuerpo ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + CLAVE }, cache: 'no-store' };
     if (cuerpo) { op.headers['Content-Type'] = 'application/json'; op.body = JSON.stringify(cuerpo); }
-    const ctl = new AbortController(), plazo = setTimeout(() => ctl.abort(), 8000);
+    const ctl = new AbortController(), plazo = setTimeout(() => ctl.abort(), espera || 8000);
     op.signal = ctl.signal;
     let r;
     try { r = await fetch('/api/' + ruta, op); }
@@ -93,18 +93,44 @@
   $('aviso-cerrar').addEventListener('click', () => aviso(''));
 
   // ---------- Navegación ----------
-  const TITULOS = { panel: 'Panel', apps: 'Aplicaciones', conexiones: 'Conexiones', servidores: 'Servidores', analisis: 'Análisis', juegos: 'Juegos', exposicion: 'Exposición', registro: 'Registro', ajustes: 'Ajustes' };
+  const TITULOS = { panel: 'Panel', apps: 'Aplicaciones', conexiones: 'Conexiones', servidores: 'Servidores', analisis: 'Análisis', juegos: 'Juegos', exposicion: 'Exposición', reglas: 'Reglas y bloqueos', registro: 'Registro', ajustes: 'Ajustes' };
+  // Seis secciones; Tráfico y Seguridad agrupan varias vistas en una fila de pestañas («vista:pestaña» para las de Análisis).
+  const GRUPOS = {
+    panel: ['Panel', [['panel']]], apps: ['Aplicaciones', [['apps']]],
+    trafico: ['Tráfico', [['conexiones', 'Conexiones'], ['servidores', 'Servidores'], ['analisis:grafica', 'Gráfica'], ['analisis:protocolos', 'Protocolos'],
+      ['analisis:conversaciones', 'Conversaciones'], ['analisis:mapa', 'Mapa'], ['analisis:dns', 'Consultas DNS'], ['analisis:captura', 'Captura']]],
+    juegos: ['Juegos', [['juegos']]],
+    seguridad: ['Seguridad', [['exposicion', 'Exposición y revisión'], ['reglas', 'Reglas y bloqueos'], ['registro', 'Registro']]],
+    ajustes: ['Ajustes', [['ajustes']]]
+  };
+  const grupoDe = (v) => Object.keys(GRUPOS).find((g) => GRUPOS[g][1].some(([k]) => k.split(':')[0] === v));
+  const ultimaDe = {};
   let vista = 'panel';
   function ir(v) {
     vista = v;
+    const g = grupoDe(v), pest = v === 'analisis' ? 'analisis:' + anSub : v;
+    ultimaDe[g] = pest;
     document.querySelectorAll('.vista').forEach((s) => { s.hidden = s.dataset.vista !== v; });
-    document.querySelectorAll('.nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.ir === v ? 'page' : 'false'));
-    $('titulo').textContent = TITULOS[v];
+    document.querySelectorAll('.nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.ir === g ? 'page' : 'false'));
+    $('titulo').textContent = GRUPOS[g][0];
+    const subs = GRUPOS[g][1];
+    $('subnav').hidden = subs.length < 2;
+    if (subs.length > 1 && $('subnav').dataset.g !== g) {
+      $('subnav').replaceChildren(...subs.map(([k, t]) => h('button', { type: 'button', role: 'tab', 'data-v': k }, t)));
+      $('subnav').dataset.g = g;
+    }
+    ponerSeg('subnav', pest);
     cargaVista = 0;
     if (v === 'panel' && typeof pintarHist === 'function' && diasHist.length) pintarHist();
     refrescarVista(true);
   }
-  document.querySelectorAll('.nav button').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir)));
+  function irPestana(k) {
+    const [v, sub] = k.split(':');
+    if (sub) elegirAn(sub, false);
+    ir(v);
+  }
+  document.querySelectorAll('.nav button').forEach((b) => b.addEventListener('click', () => irPestana(ultimaDe[b.dataset.ir] || GRUPOS[b.dataset.ir][1][0][0])));
+  $('subnav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) irPestana(b.dataset.v); });
 
   // Marca el botón elegido de un grupo de botones (aria-pressed).
   const ponerSeg = (id, v) => document.querySelectorAll('#' + id + ' button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === v ? 'true' : 'false'));
@@ -228,7 +254,7 @@
   const ANCHO_MAX = 380, ANCHO_MIN = 52, ANCHO_TEXTO = 96;
   // Se mide con las fuentes de TetherLibre ya cargadas (con la fuente de reserva los anchos salen distintos).
   let fuentesListas = !document.fonts;
-  if (document.fonts) Promise.all(['400 14px "IBM Plex Sans"', '600 11px "IBM Plex Sans"', '400 12px "JetBrains Mono"', '500 10.5px "JetBrains Mono"'].map((f) => document.fonts.load(f)))
+  if (document.fonts) Promise.all(['400 14px "Inter"', '600 12px "Inter"', '700 15px "Inter"', '400 13px "JetBrains Mono"'].map((f) => document.fonts.load(f)))
     .catch(() => { }).then(() => { fuentesListas = true; Object.values(tablas).forEach((t) => { t.natural = null; aplicarCols(t.id); }); });
   function medirAnchos(t) {
     const tabla = t.tbody.closest('table');
@@ -416,15 +442,26 @@
     $('p-mensaje').textContent = est.fase === 'conectado' && est.desde ? 'Desde las ' + hora(est.desde) + ' · ' + duracion(est.desde)
       : est.fase === 'detenido' ? (est.modo === 'monitor' ? 'Registrando el tráfico de la red actual.' : (est.ajustes.monitoreo ? 'Iniciando el monitoreo…' : 'El monitoreo de red está apagado.'))
       : est.mensaje;
-    $('p-red').textContent = est.red || '—';
-    const ce = $('p-cel-estado'); ce.textContent = est.fase === 'conectado' ? 'en uso' : est.quiere ? 'conectando' : 'apagados';
-    ce.className = est.fase === 'conectado' ? 'ok-t' : est.quiere ? 'medio-t' : 'tenue';
-    $('p-cs').textContent = bytes((est.celSesion.u || 0) + (est.celSesion.d || 0));
-    $('p-hc').textContent = bytes(((est.hoyCel || {}).u || 0) + ((est.hoyCel || {}).d || 0));
+    // Estado: red y salida a internet, TetherLibre, monitoreo, celular, consumo y último aviso.
+    const salida = (est.redes || []).find((r) => r.tipo !== 'TetherLibre' && (r.puerta || []).length);
+    const ipv4 = (r) => String((r.ipv4 || [])[0] || '').replace(/\/\d+$/, '');
+    const hoyCel = est.hoyCel || {}, ses = est.sesion || {}, ult = (est.alertas || []).slice(-1)[0];
+    const dato = (a, b, cls, titulo) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null, title: titulo || null }, b));
+    $('p-estado').replaceChildren(
+      dato('Red', est.red || '—'),
+      salida ? dato('Salida a internet', [TIPO_RED[salida.tipo] || salida.tipo, ipv4(salida), 'puerta ' + salida.puerta[0]].filter(Boolean).join(' · ')) : null,
+      dato('TetherLibre abierto', est.arranque ? 'desde las ' + hora(est.arranque) + ' · ' + corto(est.arranque) : '—'),
+      dato('Monitoreo de red', !est.ajustes.monitoreo ? 'apagado' : est.modo ? 'registrando' : 'iniciando', !est.ajustes.monitoreo ? 'medio-t' : est.modo ? 'ok-t' : 'tenue'),
+      dato('Datos del celular', est.fase === 'conectado' ? 'en uso' : est.quiere ? 'conectando' : 'apagados', est.fase === 'conectado' ? 'ok-t' : est.quiere ? 'medio-t' : 'tenue'),
+      dato('Celular · esta conexión', bytes((est.celSesion.u || 0) + (est.celSesion.d || 0)), 'num'),
+      dato('Hoy · por el celular', bytes((hoyCel.u || 0) + (hoyCel.d || 0)), 'num'),
+      dato('Hoy · todas las redes', bytes(est.hoy.u + est.hoy.d) + ' (↓ ' + bytes(est.hoy.d) + ' · ↑ ' + bytes(est.hoy.u) + ')', 'num'),
+      dato('Desde que se abrió', bytes((ses.u || 0) + (ses.d || 0)), 'num'),
+      dato('Aplicaciones con tráfico hoy', String(est.appsHoy || 0), 'num'),
+      dato('Último aviso', ult ? hora(ult.t) + ' · ' + ult.msg : 'ninguno', ult && ult.tipo === 'seguridad' ? 'mal-t corto' : 'corto', ult ? ult.msg : null));
     $('p-vd').textContent = bits(est.velocidad.d);
     $('p-vu').textContent = bits(est.velocidad.u);
     $('p-nc').textContent = est.conexiones;
-    $('p-ht').textContent = bytes(est.hoy.u + est.hoy.d);
 
     const c = est.celular || {};
     const filas = [];
@@ -474,7 +511,9 @@
       ['Integridad', h('span', { class: s.integridad === 'verificada' ? 'ok-t' : s.integridad === 'sin revisar' ? 'tenue' : 'mal-t' }, s.integridad)],
       ['DNS por el celular', 'cifrado · ' + dnsN],
       ['Modo discreto', est.ajustes.discreto ? 'activo' : 'apagado'],
-      ['Intentos rechazados', h('span', { class: s.rechazos ? 'medio-t num' : 'num' }, String(s.rechazos))]
+      ['Intentos rechazados', h('span', { class: s.rechazos ? 'medio-t num' : 'num' }, String(s.rechazos))],
+      ['Vigilancia de la red', est.vigilancia ? h('span', { class: 'ok-t' }, 'cada minuto · ' + hora(est.vigilancia.t) + ' · ' + est.vigilancia.n + ' conexiones revisadas')
+        : h('span', { class: 'tenue' }, est.listasMalware ? 'empezando' : 'espera las listas de malware')]
     ];
     $('p-seguridad').replaceChildren(...seg.map(([a, b]) => h('div', { class: 'dato' }, h('span', null, a), h('span', null, b))));
 
@@ -735,7 +774,7 @@
       const b = h('button', { class: 'menu-it' + (it.peligro ? ' peligro' : ''), role: 'menuitem' }, it.t);
       b.addEventListener('click', async (e) => {
         e.stopPropagation();
-        if (it.confirmar && !b.dataset.ok) { b.dataset.ok = '1'; b.textContent = it.confirmar; return; }
+        if (it.confirmar && !b.dataset.ok) { b.dataset.ok = '1'; b.textContent = it.confirmar; b.classList.add('confirmar'); return; }
         cerrarMenu(); try { await it.fn(); } catch (er) { aviso(er.message); }
       });
       m.append(b);
@@ -749,11 +788,17 @@
     const primero = m.querySelector('button, input'); if (primero) primero.focus();
   }
   const btnAcciones = (items) => h('button', { class: 'btn mini', 'aria-haspopup': 'menu', title: 'Acciones', on: { click: (e) => { e.stopPropagation(); abrirMenu(e.currentTarget, items()); } } }, 'Acciones ▾');
+  // Una acción a la vez: el cortafuegos de Windows puede tardar varios segundos la primera vez.
+  let haciendo = null;
   async function hacer(obj, ok) {
-    const r = await api('accion', obj);
-    if (ok) aviso(typeof ok === 'function' ? ok(r) : ok);
-    refrescarVista(true); refrescarEstado(); if (vista === 'ajustes') cargarReglas();
-    return r;
+    if (haciendo) { aviso('Espera: todavía se está aplicando «' + haciendo + '».'); return null; }
+    haciendo = obj.accion; aviso('Aplicando…');
+    try {
+      const r = await api('accion', obj, 60000);
+      aviso(r && r.yaExistia ? 'Esa regla ya estaba en el cortafuegos: no se repitió.' : ok ? (typeof ok === 'function' ? ok(r) : ok) : '');
+      refrescarVista(true); refrescarEstado(); if (vista === 'reglas') cargarReglas();
+      return r;
+    } finally { haciendo = null; }
   }
   const abrirWeb = (u) => avisarVentana('abrir:' + u);
   const esIp = (x) => /^[\d.]+$/.test(String(x || '')) || String(x || '').includes(':');
@@ -772,7 +817,7 @@
   const protegido = (a) => PROTEGIDOS.has(String(a || '').replace(/\.exe$/i, '').toLowerCase());
   function itemsPrograma(app, ruta, extra) {
     return [...(extra || []),
-      esExe(app) && !protegido(app) && { t: 'Bloquear en todas las redes (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + app, fn: () => hacer({ accion: 'bloquear-programa', app, ruta }, app + ' quedó bloqueado en el cortafuegos de Windows con cualquier red, aunque TetherLibre esté cerrado. Se quita en Ajustes › Reglas y bloqueos.') },
+      esExe(app) && !protegido(app) && { t: 'Bloquear en todas las redes (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + app, fn: () => hacer({ accion: 'bloquear-programa', app, ruta }, app + ' quedó bloqueado en el cortafuegos de Windows con cualquier red, aunque TetherLibre esté cerrado. Se quita en Seguridad › Reglas y bloqueos.') },
       { sep: true },
       { t: 'Ver sus servidores', fn: () => verServidores(app) },
       { t: 'Ver sus conexiones abiertas', fn: () => verConexiones(app) },
@@ -785,7 +830,7 @@
     const dominio = host && !esIp(host) && !/^\(/.test(host) ? host : '';
     return [
       app && { t: 'Cortar todas las conexiones de ' + app, fn: () => hacer({ accion: 'cortar-app', app }, (r) => r.cortadas + ' conexiones cortadas.') },
-      dominio && { t: 'Bloquear ' + dominio + ' y sus subdominios', peligro: true, fn: () => hacer({ accion: 'bloquear-dominio', dominio }, dominio + ' bloqueado mientras TetherLibre esté abierto. Se quita en Ajustes › Reglas y bloqueos.') },
+      dominio && { t: 'Bloquear ' + dominio + ' y sus subdominios', peligro: true, fn: () => hacer({ accion: 'bloquear-dominio', dominio }, dominio + ' bloqueado mientras TetherLibre esté abierto. Se quita en Seguridad › Reglas y bloqueos.') },
       ip && { t: 'Bloquear la IP ' + ip + ' (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + ip, fn: () => hacer({ accion: 'bloquear-ip', ip }, 'Conexiones hacia ' + ip + ' bloqueadas en el cortafuegos de Windows.') },
       { sep: true },
       (dominio || ip) && { t: 'Medir ping', fn: () => api('juegos/medir', { host: dominio || ip }).then(() => aviso('Midiendo el ping a ' + (dominio || ip) + ': míralo en Juegos › Otros servidores.')) },
@@ -799,7 +844,7 @@
   function itemsPuerto(a) {
     const prog = a.programa && !/^PID |^Sistema$/.test(a.programa) ? a.programa + '.exe' : '';
     return [
-      { t: 'Cerrar el puerto ' + a.proto + ' ' + a.puerto + ' (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para cerrar el puerto', fn: () => hacer({ accion: 'cerrar-puerto', puerto: a.puerto, proto: a.proto }, 'Puerto ' + a.proto + ' ' + a.puerto + ' cerrado para conexiones que llegan desde la red. Se quita en Ajustes › Reglas y bloqueos.') },
+      { t: 'Cerrar el puerto ' + a.proto + ' ' + a.puerto + ' (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para cerrar el puerto', fn: () => hacer({ accion: 'cerrar-puerto', puerto: a.puerto, proto: a.proto }, 'Puerto ' + a.proto + ' ' + a.puerto + ' cerrado para conexiones que llegan desde la red. Se quita en Seguridad › Reglas y bloqueos.') },
       AJUSTE_PUERTO[a.proto + '|' + a.puerto] && { t: 'Abrir el ajuste de Windows', fn: () => abrirWeb(AJUSTE_PUERTO[a.proto + '|' + a.puerto]) },
       prog && { sep: true },
       prog && { t: 'Abrir la ubicación de ' + prog, fn: () => hacer({ accion: 'ubicacion', app: prog }) },
@@ -867,7 +912,7 @@
           h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => bloquear(p, false).then(cargarReglas) } }, 'Quitar')))),
         ...(r.porLimite || []).map((p) => h('tr', null, h('td', null, p), h('td', null, 'Programa (pasó su límite)'), h('td', null, 'Con los datos del celular, hasta mañana'), h('td'))),
       ];
-      llenar('aj-reglas', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'Sin reglas. Se crean desde Aplicaciones, Conexiones, Servidores y Exposición con el botón Acciones.'))]));
+      llenar('aj-reglas', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'Sin reglas. Se crean con el botón Acciones en Aplicaciones, Tráfico y Seguridad.'))]));
       const lim = Object.entries(r.limitesApp || {});
       llenar('aj-limapps', ...(lim.length ? lim.map(([app, mb]) => h('tr', null, h('td', null, app), h('td', { class: 'num' }, nf1.format(mb)), h('td', { class: 'num' }, bytes(usoHoy.get(app) || 0)),
         h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => hacer({ accion: 'limite-app', app, mb: 0 }, 'Límite quitado.') } }, 'Quitar'))))
@@ -903,13 +948,13 @@
     bittorrent: 'BitTorrent', ntp: 'NTP · hora', mdns: 'mDNS', ssdp: 'SSDP', dhcp: 'DHCP', dot: 'DNS sobre TLS', imaps: 'IMAP seguro', smtp: 'SMTP', tcp: 'TCP sin identificar', udp: 'UDP sin identificar' };
   function nomProto(p) { return NOMBRE_PROTO[p] || String(p || '').toUpperCase(); }
   let anSub = 'grafica', anDatos = null, modoGraf = 'vivo';
-  segmentado('an-sub', (v) => {
+  function elegirAn(v, refrescar) {
     anSub = v; anDatos = null;
     document.querySelectorAll('.an-panel').forEach((x) => { x.hidden = x.dataset.sub !== v; });
     $('an-cuenta').textContent = '';
     $('an-periodo').hidden = v === 'dns' || v === 'captura';
-    pintarFiltros(); pintarModo(); refrescarVista(true);
-  });
+    pintarFiltros(); pintarModo(); if (refrescar !== false) refrescarVista(true);
+  }
   const anPeriodo = selectorPeriodo('an-periodo', false, () => {
     if (anSub === 'grafica' && modoGraf === 'vivo') modoGraf = 'periodo';
     anDatos = null; pintarModo(); refrescarVista(true);
@@ -923,7 +968,7 @@
   const AF = { app: '', proto: '', tipo: '', estado: '', red: '', min: '', q: '' };
   try { Object.assign(AF, JSON.parse(localStorage.getItem('tl-an-filtros') || '{}') || {}); } catch (e) { /* sin preferencia */ }
   const USA = { grafica: ['app', 'min', 'q'], protocolos: ['app', 'proto', 'red', 'min', 'q'], conversaciones: ['app', 'proto', 'red', 'min', 'q'],
-    extremos: ['app', 'proto', 'red', 'min', 'q'], mapa: ['app', 'red', 'min', 'q'], dns: ['app', 'tipo', 'estado', 'q'], captura: [] };
+    mapa: ['app', 'red', 'min', 'q'], dns: ['app', 'tipo', 'estado', 'q'], captura: [] };
   const usa = (k) => (USA[anSub] || []).includes(k);
   function guardarAF() { try { localStorage.setItem('tl-an-filtros', JSON.stringify(AF)); } catch (e) { /* nada */ } }
   const minBytes = () => Math.max(0, Number(String(AF.min).replace(',', '.')) || 0) * 1048576;
@@ -1012,16 +1057,6 @@
         h('td', { class: 'mono' + (x.ip.includes(':') ? ' v6' : '') }, (x.ip.includes(':') ? '[' + x.ip + ']' : x.ip) + (x.puerto ? ':' + x.puerto : '')), h('td', null, x.host && x.host !== x.ip ? x.host : h('span', { class: 'tenue' }, 'sin nombre')),
         h('td', null, aLista(x.apps).join(', ')), h('td', { class: 'num', 'data-v': x.n }, String(x.n)), tdb(x.d), tdb(x.u), tdb(x.u + x.d), tdf(x.desde), tdf(x.hasta)))
         : vacioFila(11, L.length ? 'Ninguna conversación coincide con los filtros.' : sinNada('No hay conversaciones registradas'))));
-    } else if (anSub === 'extremos') {
-      opcionesFiltro(L.flatMap((x) => aLista(x.apps)), L.flatMap((x) => aLista(x.protos)));
-      const lista = L.filter((x) => (!AF.app || aLista(x.apps).includes(AF.app)) && (!AF.proto || aLista(x.protos).includes(AF.proto)) && (!AF.red || aLista(x.redes).includes(AF.red)) &&
-        x.u + x.d >= minB && conTexto([x.ip, ...aLista(x.hosts), ...aLista(x.apps), ...aLista(x.protos), ...aLista(x.puertos)]));
-      $('an-cuenta').textContent = cargaVista ? leyendo(cargaVista) : cuenta(lista.length, L.length, 'extremos');
-      llenar('an-ext', ...(lista.length ? lista.slice(0, 600).map((x) => h('tr', null,
-        h('td', { class: 'mono' + (x.ip.includes(':') ? ' v6' : '') }, x.ip), h('td', null, aLista(x.hosts).join(', ') || h('span', { class: 'tenue' }, 'sin nombre')), h('td', null, aLista(x.apps).join(', ')),
-        h('td', { class: 'mono' }, aLista(x.puertos).join(', ')), h('td', null, aLista(x.protos).map(nomProto).join(', ')),
-        h('td', { class: 'num', 'data-v': x.n }, String(x.n)), tdb(x.d), tdb(x.u), tdb(x.u + x.d), tdf(x.hasta)))
-        : vacioFila(10, L.length ? 'Ningún extremo coincide con los filtros.' : sinNada('No hay extremos registrados'))));
     } else if (anSub === 'dns') {
       $('an-dns-sw').setAttribute('aria-checked', d.activo ? 'true' : 'false');
       const ESTADO = { 0: ['ok', 'ok'], 9003: ['no existe', 'mal'], 9501: ['sin registros', ''], 1460: ['tiempo agotado', 'mal'], 1223: ['cancelada', ''] };
@@ -1648,9 +1683,6 @@
       : ini.activo && ini.modo === 'registro' ? 'Activo. Windows pedirá permiso de administrador al entrar, porque la carpeta del programa no está blindada.'
       : ini.activo ? 'Activo: TetherLibre se abre junto al reloj al entrar a Windows, sin pedir permiso.' : 'Abre TetherLibre junto al reloj al entrar a Windows.';
     document.querySelectorAll('#aj-dns input').forEach((r) => { r.checked = r.value === est.ajustes.dns; });
-    const bl = (est.ajustes.bloqueadas || []).map((n) => h('tr', null, h('td', null, n),
-      h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => bloquear(n, false) } }, 'Desbloquear'))));
-    llenar('aj-bloqueadas', ...(bl.length ? bl : [h('tr', null, h('td', { class: 'vacio', colSpan: 2 }, 'Ninguna. Puedes bloquear un programa desde Aplicaciones.'))]));
   }
   $('aj-discreto').addEventListener('click', async () => {
     try { await api('ajustes', { discreto: !est.ajustes.discreto }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
@@ -1703,7 +1735,7 @@
   });
 
   // ---------- Ciclo de actualización ----------
-  const CADENCIA = { panel: 3000, apps: 2000, conexiones: 1500, servidores: 5000, analisis: 2000, juegos: 1500, exposicion: 6000, registro: 2500, ajustes: 0 };
+  const CADENCIA = { panel: 3000, apps: 2000, conexiones: 1500, servidores: 5000, analisis: 2000, juegos: 1500, exposicion: 6000, reglas: 0, registro: 2500, ajustes: 0 };
   let ultimaVista = 0, ocupado = false, avisoVista = false;
   function cadencia() {
     const base = CADENCIA[vista];
@@ -1737,7 +1769,7 @@
       else if (vista === 'juegos') { juegos = await api('juegos'); pintarJuegos(); }
       else if (vista === 'exposicion') { const [x, sg] = await Promise.all([api('expuesto'), api('seguridad')]); pintarExp(x); pintarRev(sg); pintarRevPanel(sg); }
       else if (vista === 'registro') await cargarReg(false);
-      else if (vista === 'ajustes') await cargarReglas();
+      else if (vista === 'reglas') await cargarReglas();
       if (avisoVista) { avisoVista = false; aviso(''); }
     } catch (e) {
       // Si una sección no carga, se dice en vez de dejarla vacía (la caída general la avisa refrescarEstado).

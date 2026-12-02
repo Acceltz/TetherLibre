@@ -23,8 +23,8 @@ $DirConsumo = Join-Path $DirDatos 'consumo'
 $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
-$VersionApp = '2026.12.02.1'
-$RevServidor = '9k'
+$VersionApp = '2026.12.02.2'
+$RevServidor = '9l'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -73,7 +73,7 @@ $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
-$E.bloqueoLimite = @{}; $E.alertas = New-Object Collections.ArrayList; $E.alertaId = 0; $E.avisosLimite = @{}; $E.malVistos = @{}
+$E.bloqueoLimite = @{}; $E.alertas = New-Object Collections.ArrayList; $E.alertaId = 0; $E.avisosLimite = @{}; $E.malVistos = @{}; $E.wifiAbierta = @{}
 $AppsConocidas = @{}
 # Historial: los días anteriores se leen en segundo plano y quedan sumados por periodo; resumen.json guarda los totales de cada día.
 $ArchResumen = Join-Path $DirConsumo 'resumen.json'
@@ -1224,7 +1224,13 @@ function Reglas-Firewall {
     } catch { }
     return , $l.ToArray()
 }
-function Nuevo-Id { return 'TetherLibre-' + [guid]::NewGuid().ToString('N').Substring(0, 12) }
+function Huella-Corta([string]$t, [int]$n) {
+    $md5 = [Security.Cryptography.MD5]::Create()
+    try { return ([BitConverter]::ToString($md5.ComputeHash([Text.Encoding]::UTF8.GetBytes($t.ToLower()))) -replace '-', '').Substring(0, $n).ToLower() } finally { $md5.Dispose() }
+}
+# El nombre de la regla sale de lo que bloquea: pedirla dos veces (o con el primer clic todavía en curso) no crea dos reglas.
+function Id-Regla([string]$clave) { return 'TetherLibre-' + (Huella-Corta $clave 12) }
+function Regla-Existe([string]$id) { try { [void](Get-NetFirewallRule -Name $id -ErrorAction Stop); return $true } catch { return $false } }
 function Accion($c) {
     # Acciones que el usuario pide desde el panel. Devuelve el resultado o lanza un error con el motivo.
     $acc = [string]$c.accion; $app = [string]$c.app
@@ -1234,7 +1240,7 @@ function Accion($c) {
             $ruta = Ruta-App $app ([string]$c.ruta)
             if (-not $ruta) { throw 'No encontré el archivo del programa: ábrelo o úsalo un momento para que TetherLibre lo registre.' }
             if (Protegido (Split-Path -Leaf $ruta)) { throw 'Ese programa es parte de Windows o de TetherLibre: bloquearlo dañaría el equipo.' }
-            $id = Nuevo-Id
+            $id = Id-Regla "programa|$ruta"; if (Regla-Existe $id) { return @{ ok = $true; regla = $id; yaExistia = $true } }
             New-NetFirewallRule -Name $id -DisplayName "TetherLibre · bloquear $(Split-Path -Leaf $ruta) (todas las redes)" -Group 'TetherLibre' -Direction Outbound -Program $ruta -Action Block -Profile Any -ErrorAction Stop | Out-Null
             Evento 'info' "Cortafuegos: $(Split-Path -Leaf $ruta) bloqueado en todas las redes"
             foreach ($x in @($E.snap | Where-Object { $_.ruta -eq $ruta })) { try { [void](Clash 'DELETE' "/connections/$($x.id)") } catch { } }
@@ -1242,7 +1248,7 @@ function Accion($c) {
         }
         'bloquear-ip' {
             $ip = $null; if (-not [Net.IPAddress]::TryParse([string]$c.ip, [ref]$ip) -or [Net.IPAddress]::IsLoopback($ip)) { throw 'Dirección IP no válida.' }
-            $id = Nuevo-Id
+            $id = Id-Regla "ip|$ip"; if (Regla-Existe $id) { return @{ ok = $true; regla = $id; yaExistia = $true } }
             New-NetFirewallRule -Name $id -DisplayName "TetherLibre · bloquear $ip (salida)" -Group 'TetherLibre' -Direction Outbound -RemoteAddress $ip.ToString() -Action Block -Profile Any -ErrorAction Stop | Out-Null
             Evento 'info' "Cortafuegos: conexiones hacia $ip bloqueadas"
             foreach ($x in @($E.snap | Where-Object { $_.ip -eq $ip.ToString() })) { try { [void](Clash 'DELETE' "/connections/$($x.id)") } catch { } }
@@ -1252,7 +1258,7 @@ function Accion($c) {
             $pt = 0; if (-not [int]::TryParse([string]$c.puerto, [ref]$pt) -or $pt -lt 1 -or $pt -gt 65535) { throw 'Puerto no válido.' }
             $pr = ([string]$c.proto).ToUpper(); if ($pr -notin @('TCP', 'UDP')) { throw 'Protocolo no válido.' }
             if ($pt -eq $PuertoUI) { throw 'Ese puerto es el del panel de TetherLibre (solo escucha en este equipo).' }
-            $id = Nuevo-Id
+            $id = Id-Regla "puerto|$pr|$pt"; if (Regla-Existe $id) { return @{ ok = $true; regla = $id; yaExistia = $true } }
             New-NetFirewallRule -Name $id -DisplayName "TetherLibre · cerrar $pr $pt (entrada)" -Group 'TetherLibre' -Direction Inbound -LocalPort $pt -Protocol $pr -Action Block -Profile Any -ErrorAction Stop | Out-Null
             Evento 'info' "Cortafuegos: puerto $pr $pt cerrado para conexiones entrantes"
             return @{ ok = $true; regla = $id }
@@ -1337,7 +1343,7 @@ function Aplicar-Torrents([bool]$forzar) {
     $quiero = [ordered]@{}
     foreach ($k in $progs) {
         $ruta = Ruta-App $k ''; if (-not $ruta) { continue }
-        $md5 = [Security.Cryptography.MD5]::Create(); $h = ([BitConverter]::ToString($md5.ComputeHash([Text.Encoding]::UTF8.GetBytes($ruta.ToLower()))) -replace '-', '').Substring(0, 10).ToLower(); $md5.Dispose()
+        $h = Huella-Corta $ruta 10
         $n = Split-Path -Leaf $ruta
         if ($tope) {
             $quiero["TetherLibreT-tope-sal-$h"] = @{ dir = 'Outbound'; ruta = $ruta; texto = "$n sin red hasta mañana (límite diario)" }
@@ -2195,6 +2201,24 @@ function Revisar-Destino([string]$app, [string]$host0, [string]$ip) {
     $E.malVistos[$k] = Get-Date
     Alerta 'seguridad' "Posible malware: $app se conectó a $dest, que aparece en $hit. Tócalo para cortarlo o bloquearlo." "conexiones?app=$([uri]::EscapeDataString($app))"
 }
+function Vigilar-Red {
+    # Cada minuto: todas las conexiones del PC (también las entrantes y las que no pasan por el túnel), la puerta de enlace y
+    # los DNS de cada red conectada se comparan con las listas ya bajadas. Avisa también si el Wi-Fi conectado es abierto.
+    if ($E.vigilaT -and ((Get-Date) - $E.vigilaT).TotalSeconds -lt 60) { return }
+    $E.vigilaT = Get-Date
+    foreach ($r in @($Redes.lista)) {
+        $w = $r.wifi; if (-not $w -or [string]$w.seguridad -notmatch '(?i)^(abierta|open)' -or $E.wifiAbierta[[string]$w.ssid]) { continue }
+        $E.wifiAbierta[[string]$w.ssid] = 1
+        Alerta 'seguridad' "El Wi-Fi «$($w.ssid)» es abierto (sin contraseña): cualquiera en esa red puede ver el tráfico que no va cifrado. Evita entrar a cuentas o usa los datos del celular." 'panel'
+    }
+    if (-not ($Revision.malIp.Count -or $Revision.malDom.Count -or $Revision.malRed.Count)) { return }
+    try { [void](Expuesto) } catch { }
+    $n = 0
+    foreach ($c in @($E.conRemotas)) { if ($c.ip -and $c.ip -notmatch '^(0\.0\.0\.0|\*|::)$') { $n++; try { Revisar-Destino ([string]$c.programa) ([string]$c.ip) ([string]$c.ip) } catch { } } }
+    foreach ($c in @($E.snap)) { $n++; try { Revisar-Destino ([string]$c.app) ([string]$c.host) ([string]$c.ip) } catch { } }
+    foreach ($r in @($Redes.lista)) { foreach ($ip in @(@($r.puerta) + @($r.dns) | Where-Object { $_ })) { $n++; try { Revisar-Destino "la red «$(if ($r.red) { $r.red } else { $r.nombre })» (su DNS o puerta de enlace)" ([string]$ip) ([string]$ip) } catch { } } }
+    $E.vigilancia = [ordered]@{ t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); n = $n }
+}
 function Pedir-Revision {
     if ($Revision.hilo) { return }
     $per = Periodo '30d'
@@ -2240,6 +2264,7 @@ function Asegurar-Hilos {
     Revisar-Historial
     Latido
     Revisar-Brechas
+    Vigilar-Red
     Aplicar-Torrents $false
     if ($Ajustes.dnsLog -and (-not $Hilos.dns -or $Hilos.dns.asinc.IsCompleted)) {
         $Hilos.dnsActivo = $true
@@ -2507,6 +2532,7 @@ function Expuesto {
         else { [void]$con.Add($x) }
     }
     $escucha = @{}; foreach ($t in $tcp) { $escucha[$t.puerto] = $true }
+    $E.conRemotas = @($con | ForEach-Object { @{ ip = ($_.remoto -replace '^\[(.*)\]:\d+$', '$1' -replace '^(\d+(\.\d+){3}):\d+$', '$1'); programa = (& $prog $_.pid) } })
     $abiertos = @(@($tcp) + @($udp) | Group-Object { "$($_.proto)|$($_.puerto)" } | ForEach-Object { $g = $_.Group
         $pg = & $prog $g[0].pid; $k = "$($g[0].proto)|$($g[0].puerto)"; $c = $PuertosConocidos[$k]
         $todas = @($g | Where-Object { $_.dir -in @('0.0.0.0', '::') }).Count -gt 0
@@ -2935,6 +2961,8 @@ function Estado {
         ajustes = $Ajustes; version = $Version; versionApp = $VersionApp; revision = $RevServidor; ui = $E.marcaUI; motorNuevo = [bool]$E.motorNuevo; actualizacion = @($E.pendientes); inicio = $E.inicio; confirmando = [bool]$E.confirmacion; reabrir = [bool]$E.reabrir
         redes = @($Redes.lista); redesError = $Redes.error
         alertas = @($E.alertas); limite = $E.limite; bloqueoLimite = @($E.bloqueoLimite.Keys); torrent = $E.torrent
+        arranque = $E.arranque; appsHoy = @($Datos.dia.apps.Keys).Count; vigilancia = $E.vigilancia
+        listasMalware = [int]($Revision.malIp.Count + $Revision.malDom.Count + $Revision.malRed.Count)
         celApps = [ordered]@{ activo = [bool]$CelApps.activo; t = [string]$CelApps.t; error = [string]$CelApps.error; lista = @($CelApps.lista) }
         seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos
                                 bloqueada = ((Get-Date) -lt $Seg.bloqueo); ultimo = $Seg.ultimo; canal = 'SOCKS5 con clave de sesión'; api = 'clave de 256 bits' }
@@ -3162,6 +3190,7 @@ try { Cargar-AppsConocidas } catch { Anotar-Arranque "Programas conocidos no se 
 try { Cargar-Actividad } catch { Anotar-Arranque "El registro de actividad no se pudo leer: $($_.Exception.Message)" }
 try { Detener-PC } catch { Anotar-Arranque "No se pudo detener un sing-box anterior: $($_.Exception.Message)" }
 
+$E.arranque = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
 Evento 'info' "Servidor listo en $OrigenUI (solo este equipo)"
 Anotar-Arranque "Motor listo"
 

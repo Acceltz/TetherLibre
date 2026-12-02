@@ -124,16 +124,17 @@ Panel         Estado, velocidad en vivo, consumo (total y por el celular), todas
               historial de cada día.
 Aplicaciones  Consumo por programa con cualquier red y bloqueo de un programa
               para que no use los datos del celular.
-Conexiones    Cada conexión abierta: programa, servidor, IP, puerto, datos y botón
+Tráfico       Junta en pestañas Conexiones, Servidores y el análisis:
+  Conexiones  Cada conexión abierta: programa, servidor, IP, puerto, datos y botón
               para cortarla. Se puede elegir una aplicación o verlas agrupadas por
               aplicación.
-Servidores    Todos los servidores y direcciones IP con los que habla el PC: con
+  Servidores  Todos los servidores y direcciones IP con los que habla el PC: con
               qué programas, puertos, protocolo, cuántas conexiones y cuántos
               datos. Al elegir una aplicación muestra solo sus servidores y lo que
               ella gastó con cada uno.
-Análisis      Gráfica por aplicación a elección (total, descarga o subida),
+  Análisis    Gráfica por aplicación a elección (total, descarga o subida),
               protocolos reconocidos (TLS, QUIC, DNS, STUN, BitTorrent…),
-              conversaciones, extremos, consultas DNS por programa y captura de
+              conversaciones, consultas DNS por programa y captura de
               paquetes a .pcapng. Las capturas se ven en la propia app (botón
               Ver): paquetes con origen, destino, protocolo e información (DNS,
               sitio de TLS, HTTP, QUIC…), filtro y detalle en hexadecimal. También
@@ -158,7 +159,8 @@ Juegos        Ping, mínimo, jitter, pérdida y picos a los servidores de League
               muestra la anterior (también después de cerrar TetherLibre) y, al
               pasar el mouse, su detalle y las últimas mediciones. Los servidores
               que agregues se recuerdan.
-Exposición    Quién puede entrar a tu PC: conexiones entrantes, puertos que reciben
+Seguridad     Exposición y revisión, Reglas y bloqueos, y Registro:
+  Exposición  Quién puede entrar a tu PC: conexiones entrantes, puertos que reciben
               conexiones (con qué es cada uno y qué conviene hacer) y estado del
               cortafuegos de Windows. Aparte cuenta las conexiones de salida UDP,
               que no son puertos abiertos. Incluye la revisión de seguridad: firma
@@ -168,11 +170,11 @@ Exposición    Quién puede entrar a tu PC: conexiones entrantes, puertos que re
               mediante malware-filter, la lista de dominios peligrosos de CERT
               Polska, IPsum y Spamhaus DROP). Corre sola al abrir y cada 6 horas,
               o con Revisar ahora.
-Registro      Todo el registro guardado (no solo la sesión actual): eventos de
+  Registro    Todo el registro guardado (no solo la sesión actual): eventos de
               conexión, errores, avisos e intentos rechazados, con búsqueda.
 
 ACCIONES
-En Aplicaciones, Conexiones, Servidores y Exposición cada fila tiene el botón
+En Aplicaciones, Tráfico (Conexiones y Servidores) y Seguridad cada fila tiene el botón
 Acciones:
   - Programa: bloquearlo con los datos del celular o en todas las redes (regla
     del cortafuegos de Windows, sigue aunque TetherLibre esté cerrado), ponerle
@@ -186,7 +188,9 @@ Acciones:
   - Puerto abierto: cerrarlo para conexiones que llegan desde la red (regla del
     cortafuegos) o abrir el ajuste de Windows que lo controla.
 Los programas de Windows y de TetherLibre no se pueden bloquear ni cerrar.
-Todas las reglas se ven y se quitan en Ajustes > Reglas y bloqueos.
+Todas las reglas se ven y se quitan en Seguridad > Reglas y bloqueos. Pedir dos
+veces la misma regla no la repite; mientras una acción se aplica, el panel lo
+dice y no deja lanzarla de nuevo.
 Exportar guarda la tabla en CSV (se abre en Excel).
 
 AVISOS Y LÍMITES
@@ -197,11 +201,14 @@ AVISOS Y LÍMITES
     datos del celular hasta el día siguiente.
   - Aviso cuando un programa usa internet por primera vez.
   - Aviso de posible malware: cada conexión nueva se compara con las listas de
-    malware (además de la revisión completa cada 6 horas). Si un destino
+    malware y, además, cada minuto se revisan todas las conexiones del PC (también
+    las entrantes y las que no pasan por TetherLibre) y la puerta de enlace y los
+    DNS de cada red conectada. Avisa también al conectarse a un Wi-Fi abierto. Las
+    listas se renuevan cada 12 horas y la revisión completa corre cada 6. Si un destino
     aparece, el aviso sale en el panel y junto al reloj.
   - Al tocar un aviso (junto al reloj o «Ver y actuar» en el panel) se abre la
     sección donde se puede actuar: el programa en Aplicaciones, sus conexiones
-    en Conexiones o la revisión de seguridad en Exposición.
+    en Tráfico o la revisión de seguridad en Seguridad.
   - Las conexiones que hace el propio TetherLibre (bajar las listas de malware,
     medir el ping) aparecen como «TetherLibre (motor)».
   - Torrents (Ajustes): además de Torrent por el celular, se les puede quitar
@@ -266,6 +273,5 @@ LIMITACIONES
 
 Software incluido: sing-box (GPL-3.0, código en github.com/SagerNet/sing-box),
 adb de Android platform-tools (Google, vía scrcpy), Microsoft Edge WebView2 SDK
-(Microsoft) y las fuentes IBM Plex Sans, JetBrains Mono y Bai Jamjuree (SIL OFL
-1.1). Las licencias están en la carpeta licencias. Datos: IP Geolocation by
+(Microsoft) y las fuentes Inter y JetBrains Mono (SIL OFL 1.1). Las licencias están en la carpeta licencias. Datos: IP Geolocation by
 DB-IP (db-ip.com, CC BY 4.0) y mapa de Natural Earth (dominio público).

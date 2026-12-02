@@ -15,7 +15,7 @@ with sync_playwright() as pw:
     pg.on('pageerror', lambda e: err.append(str(e))); pg.on('console', lambda m: err.append(m.text) if m.type=='error' else None)
     pg.route('http://127.0.0.1:47800/**', manejar3)
     pg.goto('http://127.0.0.1:47800/#t='+'A'*43); pg.wait_for_timeout(1200)
-    pg.click('.nav button[data-ir="juegos"]'); pg.wait_for_timeout(1500)
+    ir(pg,'juegos'); pg.wait_for_timeout(1500)
     print('lol filas:', pg.eval_on_selector_all('#j-lol tr','t=>t.map(r=>[...r.cells].slice(10,12).map(c=>c.textContent+(c.title?" ["+c.title+"]":"")).join(" | "))'))
     print('propios:', pg.eval_on_selector_all('#j-propios tr','t=>t.map(r=>[...r.cells].map(c=>c.textContent).join(" | "))'))
     print('desborda:', pg.evaluate("[...document.querySelectorAll('.vista:not([hidden]) .tabla-caja')].map(c=>c.scrollWidth-c.clientWidth)"))

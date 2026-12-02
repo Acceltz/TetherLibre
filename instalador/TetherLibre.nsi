@@ -6,7 +6,7 @@ RequestExecutionLevel admin
 
 !define NOMBRE "TetherLibre"
 !ifndef VERSION
-  !define VERSION "2026.12.02.1"
+  !define VERSION "2026.12.02.2"
 !endif
 !ifndef ORIGEN
   !define ORIGEN "/home/claude/kit/TetherLibre"
