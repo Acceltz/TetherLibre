@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.1'
-$RevServidor = '9i'
+$RevServidor = '9j'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -103,6 +103,9 @@ $PuertosConocidos = @{
     'UDP|57621' = @('Spotify: busca dispositivos en la red local', 'normal', 'Solo la red local.')
     'TCP|27036' = @('Steam: juego en casa y transferencias en la red local', 'normal', 'Solo la red local.')
     'UDP|27036' = @('Steam: busca otros equipos con Steam en la red local', 'normal', 'Solo la red local.')
+    'UDP|500'  = @('IPsec/IKE de Windows (conexiones VPN)', 'normal', 'Servicio de Windows para VPN.')
+    'UDP|4500' = @('IPsec/IKE de Windows (conexiones VPN detrás de un router)', 'normal', 'Servicio de Windows para VPN.')
+    'UDP|6771' = @('Torrent: busca otros usuarios en la red local', 'normal', 'Solo la red local; normal mientras el programa de torrent está abierto.')
 }
 $RangoDinamico = $null
 $CelApps = [hashtable]::Synchronized(@{ activo = $false; serial = ''; base = $null; nombres = $null; lista = @(); t = ''; error = '' })
@@ -760,6 +763,13 @@ function Datos-App([string]$p) {
     return @($n, $p)
 }
 
+function Pid-Puerto([string]$red, [string]$puerto) {
+    # PID dueño de un puerto local; si no está en la tabla y tiene más de 2 s, se vuelve a leer.
+    $k = "$red|$puerto"
+    if (-not $E.tablaPuertos.ContainsKey($k) -and ((Get-Date) -gt $E.tablaPuertosT.AddSeconds(-13))) { $E.tablaPuertosT = [datetime]::MinValue }
+    [void](Dueno-Puerto $red $puerto)
+    return $E.tablaPuertos[$k]
+}
 function Dueno-Puerto([string]$red, [string]$puerto) {
     # Respaldo cuando sing-box no supo qué programa abrió la conexión: dueño del puerto local según Windows (netstat).
     if ((Get-Date) -gt $E.tablaPuertosT) {
@@ -792,6 +802,11 @@ function Medir {
         $ip = [string]$c.metadata.destinationIP
         $destino = if ($c.metadata.host) { [string]$c.metadata.host } else { $ip }
         $red = [string]$c.metadata.network; $pto = [string]$c.metadata.destinationPort
+        if ($nombre -eq 'powershell.exe') {
+            $ap = $E.connApp[$id]
+            if (-not $ap) { try { if ((Pid-Puerto $red ([string]$c.metadata.sourcePort)) -eq $PID) { $ap = @('TetherLibre (motor)', $ruta) } } catch { } }
+            if ($ap) { $nombre = $ap[0]; $appNuevo[$id] = $ap }
+        }
         if (-not $c.metadata.processPath) {
             $ap = $E.connApp[$id]
             if (-not $ap) { try { $ap = Dueno-Puerto $red ([string]$c.metadata.sourcePort) } catch { } }
@@ -831,7 +846,7 @@ function Medir {
             if ($Proc.modo -eq 'celular') { [void](Sumar $Datos.dia.appsCel $nombre $du $dd) }
             if (-not $AppsConocidas.ContainsKey($nombre)) {
                 $AppsConocidas[$nombre] = (Get-Date).ToString('yyyy-MM-dd'); $E.appsCambio = $true
-                if ($E.appsListas -and $Ajustes.alertaNueva -and $nombre -notin @('Sin identificar', 'Conexiones breves')) { Alerta 'aviso' "Primera vez que $nombre usa internet$(if ($ruta -and $ruta -ne $nombre) { " ($ruta)" })." }
+                if ($E.appsListas -and $Ajustes.alertaNueva -and $nombre -notin @('Sin identificar', 'Conexiones breves', 'TetherLibre (motor)')) { Alerta 'aviso' "Primera vez que $nombre usa internet$(if ($ruta -and $ruta -ne $nombre) { " ($ruta)" })." "apps?buscar=$([uri]::EscapeDataString($nombre))" }
             }
             if (-not $Datos.dia.hosts.ContainsKey($destino) -and $Datos.dia.hosts.Count -ge 3000) { $destino = '(otros destinos)' }
             $h = Sumar $Datos.dia.hosts $destino $du $dd
@@ -1086,23 +1101,26 @@ function Lista-Hosts([string]$rango = 'hoy', [string]$app = '') {
         foreach ($k in @($per.ah.Keys)) {
             if (-not $k.StartsWith($pre)) { continue }
             $o = $per.ah[$k]; $hk = $k.Substring($pre.Length); $z = $info[$hk]
-            [void]$r.Add([ordered]@{ host = $hk; ips = @($o.ips); apps = @($app); u = [double]$o.u; d = [double]$o.d; t = (Texto-T $o.t)
-                n = [int]$o.n; puertos = @($o.pt); protos = $(if ($z) { @($z.ps) } else { @() }) })
+            $ps0 = if ($z) { [object[]]$z.ps.ToArray() } else { [object[]]@() }
+            [void]$r.Add([ordered]@{ host = $hk; ips = [object[]]@($o.ips); apps = [object[]]@($app); u = [double]$o.u; d = [double]$o.d; t = (Texto-T $o.t)
+                n = [int]$o.n; puertos = [object[]]@($o.pt); protos = $ps0 })
         }
         if (-not $r.Count) {
             # Días guardados antes de esta versión: se muestran los servidores que usó la aplicación, con el total del servidor.
             $aprox = $true
             foreach ($k in @($per.hosts.Keys)) {
                 $o = $per.hosts[$k]; if (@($o.apps) -notcontains $app) { continue }; $z = $info[$k]
-                [void]$r.Add([ordered]@{ host = $k; ips = @($o.ips); apps = @($o.apps); u = [double]$o.u; d = [double]$o.d; t = (Texto-T $o.t)
-                    n = $(if ($z) { $z.n } else { 0 }); puertos = $(if ($z) { @($z.pts) } else { @() }); protos = $(if ($z) { @($z.ps) } else { @() }) })
+                $pt0 = if ($z) { [object[]]$z.pts.ToArray() } else { [object[]]@() }; $ps0 = if ($z) { [object[]]$z.ps.ToArray() } else { [object[]]@() }
+                [void]$r.Add([ordered]@{ host = $k; ips = [object[]]@($o.ips); apps = [object[]]@($o.apps); u = [double]$o.u; d = [double]$o.d; t = (Texto-T $o.t)
+                    n = $(if ($z) { $z.n } else { 0 }); puertos = $pt0; protos = $ps0 })
             }
         }
     } else {
         foreach ($k in @($per.hosts.Keys)) {
             $o = $per.hosts[$k]; $z = $info[$k]
-            [void]$r.Add([ordered]@{ host = $k; ips = @($o.ips); apps = @($o.apps); u = [double]$o.u; d = [double]$o.d; t = (Texto-T $o.t)
-                n = $(if ($z) { $z.n } else { 0 }); puertos = $(if ($z) { @($z.pts) } else { @() }); protos = $(if ($z) { @($z.ps) } else { @() }) })
+            $pt0 = if ($z) { [object[]]$z.pts.ToArray() } else { [object[]]@() }; $ps0 = if ($z) { [object[]]$z.ps.ToArray() } else { [object[]]@() }
+            [void]$r.Add([ordered]@{ host = $k; ips = [object[]]@($o.ips); apps = [object[]]@($o.apps); u = [double]$o.u; d = [double]$o.d; t = (Texto-T $o.t)
+                n = $(if ($z) { $z.n } else { 0 }); puertos = $pt0; protos = $ps0 })
         }
     }
     $lista = @($r | Sort-Object { - ($_.u + $_.d) } | Select-Object -First 5000)
@@ -1110,11 +1128,11 @@ function Lista-Hosts([string]$rango = 'hoy', [string]$app = '') {
 }
 
 # ======================= Acciones =======================
-function Alerta([string]$tipo, [string]$msg) {
-    # Evento que además se avisa en el panel y junto al reloj.
+function Alerta([string]$tipo, [string]$msg, [string]$ir = '') {
+    # Evento que además se avisa en el panel y junto al reloj; $ir es la sección del panel donde se puede actuar.
     Evento $tipo $msg
     $E.alertaId++
-    [void]$E.alertas.Add([ordered]@{ id = $E.alertaId; t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); msg = $msg })
+    [void]$E.alertas.Add([ordered]@{ id = $E.alertaId; t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); msg = $msg; tipo = $tipo; ir = $ir })
     while ($E.alertas.Count -gt 20) { $E.alertas.RemoveAt(0) }
 }
 function Cargar-AppsConocidas {
@@ -1144,10 +1162,10 @@ function Revisar-Limites {
         $pct = $par[1] / $par[2]; $clave = "$($par[0])|$($par[4])|$($par[2])"
         if ($pct -ge 1 -and $E.avisosLimite[$clave] -ne 100) {
             $E.avisosLimite[$clave] = 100
-            Alerta 'aviso' "Límite de datos del celular alcanzado: $([math]::Round($par[1])) MB $($par[3]) (límite $($par[2]) MB)."
+            Alerta 'aviso' "Límite de datos del celular alcanzado: $([math]::Round($par[1])) MB $($par[3]) (límite $($par[2]) MB)." 'apps?celular=1'
             if ($l.accion -eq 'apagar' -and $S.quiere) { $S.quiere = $false; Evento 'aviso' 'Datos del celular apagados por el límite de datos' }
         } elseif ($pct -ge 0.8 -and $pct -lt 1 -and -not $E.avisosLimite[$clave]) {
-            $E.avisosLimite[$clave] = 80; Alerta 'aviso' "Vas en el $([math]::Round($pct * 100))% del límite de datos del celular $($par[3]) ($([math]::Round($par[1])) de $($par[2]) MB)."
+            $E.avisosLimite[$clave] = 80; Alerta 'aviso' "Vas en el $([math]::Round($pct * 100))% del límite de datos del celular $($par[3]) ($([math]::Round($par[1])) de $($par[2]) MB)." 'apps?celular=1'
         }
     }
     $cambio = $false
@@ -1155,7 +1173,7 @@ function Revisar-Limites {
         $x = $Datos.dia.appsCel[$k]; $usado = if ($x) { ([double]$x.u + [double]$x.d) / $mb } else { 0 }
         if ($usado -ge [double]$Ajustes.limitesApp[$k] -and -not $E.bloqueoLimite.ContainsKey($k)) {
             $E.bloqueoLimite[$k] = $hoyF; $cambio = $true
-            Alerta 'aviso' "$k llegó a su límite de $($Ajustes.limitesApp[$k]) MB con los datos del celular: queda bloqueado en el celular hasta mañana."
+            Alerta 'aviso' "$k llegó a su límite de $($Ajustes.limitesApp[$k]) MB con los datos del celular: queda bloqueado en el celular hasta mañana." "apps?buscar=$([uri]::EscapeDataString($k))"
         }
     }
     foreach ($k in @($E.bloqueoLimite.Keys)) { if ($E.bloqueoLimite[$k] -ne $hoyF -or -not $Ajustes.limitesApp.ContainsKey($k)) { $E.bloqueoLimite.Remove($k); $cambio = $true } }
@@ -1837,8 +1855,8 @@ $RevisorSeguridad = {
     [void][IO.Directory]::CreateDirectory($dirListas)
     $fuentes = @(
         @{ nombre = 'Feodo Tracker (servidores de control de botnets)'; archivo = 'feodo.txt'; url = 'https://feodotracker.abuse.ch/downloads/ipblocklist.txt'; tipo = 'ip' }
-        @{ nombre = 'ThreatFox (dominios de malware)'; archivo = 'threatfox.txt'; url = 'https://threatfox.abuse.ch/downloads/hostfile/'; tipo = 'dominio' }
-        @{ nombre = 'URLhaus (dominios que reparten malware)'; archivo = 'urlhaus.txt'; url = 'https://urlhaus.abuse.ch/downloads/hostfile/'; tipo = 'dominio' }
+        @{ nombre = 'URLhaus vía malware-filter (dominios que reparten malware)'; archivo = 'urlhaus-filter.txt'; url = 'https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt'; tipo = 'dominio' }
+        @{ nombre = 'CERT Polska (dominios de estafa y malware)'; archivo = 'cert-pl.txt'; url = 'https://hole.cert.pl/domains/v2/domains.txt'; tipo = 'dominio' }
     )
     $malIp = @{}; $malDom = @{}; $listas = New-Object Collections.ArrayList
     foreach ($f in $fuentes) {
@@ -1858,7 +1876,7 @@ $RevisorSeguridad = {
             foreach ($l in [IO.File]::ReadAllLines($ruta)) {
                 $l = $l.Trim(); if (-not $l -or $l.StartsWith('#')) { continue }
                 if ($f.tipo -eq 'ip') { if ($l -match '^(\d{1,3}(\.\d{1,3}){3})') { $malIp[$Matches[1]] = $f.nombre; $n++ } }
-                elseif ($l -match '^(?:0\.0\.0\.0|127\.0\.0\.1)\s+([A-Za-z0-9._-]+)') { $d = $Matches[1].ToLower(); if ($d -notin @('localhost', 'localhost.localdomain')) { $malDom[$d] = $f.nombre; $n++ } }
+                elseif ($l -match '^(?:(?:0\.0\.0\.0|127\.0\.0\.1)\s+)?([A-Za-z0-9._-]+\.[A-Za-z]{2,})$') { $d = $Matches[1].ToLower(); if ($d -notin @('localhost', 'localhost.localdomain')) { $malDom[$d] = $f.nombre; $n++ } }
             }
         }
         $fecha = if (Test-Path $ruta) { (Get-Item $ruta).LastWriteTime.ToString('yyyy-MM-dd HH:mm') } else { '' }
@@ -1880,8 +1898,9 @@ $RevisorSeguridad = {
     foreach ($c in $conv) {
         $p = $c -split '\|'; if ($p.Count -lt 5) { continue }
         $pt = 0; [void][int]::TryParse($p[2], [ref]$pt); $txt = ''
-        if ($pt -in $mineria -or $p[4] -match '(?i)(^|\.)(pool|xmr|monero|nicehash|minexmr|nanopool|2miners|f2pool|ethermine)') { $txt = 'Conexión típica de minería de criptomonedas' }
-        elseif ($pt -in $tor) { $txt = 'Puerto de la red Tor' }
+        $comun = $p[0] -match '(?i)^(brave|chrome|firefox|msedge|opera|vivaldi|qbittorrent|utorrent|bittorrent|transmission|deluge|tixati|shiru|steam|discord)\.exe$' -or $p[4] -match '(?i)tracker'
+        if ($p[4] -match '(?i)(^|\.)(pool|xmr|monero|nicehash|minexmr|nanopool|2miners|f2pool|ethermine)\.' -or ($pt -in $mineria -and -not $comun)) { $txt = 'Conexión típica de minería de criptomonedas' }
+        elseif ($pt -in $tor -and -not $comun) { $txt = 'Puerto de la red Tor' }
         if ($txt -and $p[3] -notin @('bittorrent') -and -not $vistos.ContainsKey("$($p[0])|$($p[1])|$pt")) {
             $vistos["$($p[0])|$($p[1])|$pt"] = 1
             [void]$sen.Add([ordered]@{ app = $p[0]; destino = "$($p[4]) ($($p[1]):$pt)"; motivo = $txt; nivel = 'revisar' })
@@ -1900,6 +1919,7 @@ $RevisorSeguridad = {
                 if ($sig.SignerCertificate) { $editor = ([string]$sig.SignerCertificate.Subject -replace '^.*?CN=("?)([^,"]+)\1.*$', '$2') }
             } catch { $firma = 'no se pudo leer' }
             if ($firma -eq 'HashMismatch') { [void]$mot.Add('la firma no corresponde al archivo (fue modificado)'); $nivel = 'riesgo' }
+            elseif ($firma -eq 'NotSigned' -and $ruta -match '(?i)\\Program Files\\WindowsApps\\') { $firma = 'Tienda de Microsoft (firma del paquete)' }
             elseif ($firma -eq 'NotSigned') { [void]$mot.Add('sin firma digital'); $nivel = 'revisar' }
             elseif ($firma -and $firma -ne 'Valid') { [void]$mot.Add("firma no válida ($firma)"); $nivel = 'revisar' }
         } elseif ($ruta) { $firma = 'archivo no encontrado' }
@@ -1930,7 +1950,7 @@ function Revisar-Destino([string]$app, [string]$host0, [string]$ip) {
     if (-not $hit) { return }
     $k = "$app|$dest"; if ($E.malVistos.ContainsKey($k)) { return }
     $E.malVistos[$k] = Get-Date
-    Alerta 'seguridad' "Posible malware: $app se conectó a $dest, que aparece en $hit. Puedes cortarlo o bloquearlo desde Conexiones › Acciones."
+    Alerta 'seguridad' "Posible malware: $app se conectó a $dest, que aparece en $hit. Tócalo para cortarlo o bloquearlo." "conexiones?app=$([uri]::EscapeDataString($app))"
 }
 function Pedir-Revision {
     if ($Revision.hilo) { return }
@@ -1953,7 +1973,7 @@ function Revisar-Revision {
         $rr = $Revision.resultado
         if ($rr) {
             $graves = @(@($rr.destinos | ForEach-Object { "$($_.destino) ($($_.lista))" }) + @($rr.programas | Where-Object { $_.nivel -eq 'riesgo' } | ForEach-Object { "$($_.app): $(@($_.motivos) -join ', ')" }))
-            if ($graves.Count) { Alerta 'seguridad' "Posible malware: $($rr.resumen) $(@($graves | Select-Object -First 3) -join ' · ')$(if ($graves.Count -gt 3) { ' …' }) Revisa Exposición › Revisión de seguridad." }
+            if ($graves.Count) { Alerta 'seguridad' "Posible malware: $($rr.resumen) $(@($graves | Select-Object -First 3) -join ' · ')$(if ($graves.Count -gt 3) { ' …' })" 'exposicion?revision=1' }
             else { Evento 'info' "Revisión de seguridad: $($rr.resumen)" }
         }
     } elseif (-not $h -and (Get-Date) -ge $Revision.prox) { $Revision.prox = (Get-Date).AddHours(6); Pedir-Revision }
@@ -2198,6 +2218,11 @@ function Expuesto {
         $todas = @($g | Where-Object { $_.dir -in @('0.0.0.0', '::') }).Count -gt 0
         if (-not $c -and $pg -eq 'sing-box') { $c = @('TetherLibre (sing-box)', 'normal', 'Es de TetherLibre.') }
         elseif (-not $c -and $pg -in @('lsass', 'wininit', 'services', 'spoolsv', 'svchost') -and $g[0].proto -eq 'TCP' -and $g[0].puerto -ge 49664 -and $g[0].puerto -le 49700) { $c = @('RPC de Windows (puerto dinámico de un servicio del sistema)', 'normal', 'Servicio de Windows; el cortafuegos lo cierra para internet.') }
+        elseif (-not $c -and $pg -eq 'AnyDesk') { $c = @('AnyDesk: acceso remoto directo a este PC', 'riesgo', 'Si no lo usas, ciérralo o desinstálalo; si lo usas, en AnyDesk desactiva «Permitir conexiones directas» o protégelo con contraseña.') }
+        elseif (-not $c -and $pg -eq 'syncthing') { $c = @('Syncthing: sincroniza carpetas con tus otros equipos', 'normal', 'Normal si usas Syncthing.') }
+        elseif (-not $c -and $pg -match '(?i)^(Prowlarr|Sonarr|Radarr|Lidarr|Readarr|Bazarr)') { $c = @("$($pg -replace '\..*$', ''): página de administración en la red", 'revisar', 'Si solo la usas en este PC, en su configuración cambia la dirección de escucha a 127.0.0.1 o ponle usuario y contraseña.') }
+        elseif (-not $c -and $pg -eq 'Ditto') { $c = @('Ditto: comparte el portapapeles con otros equipos', 'revisar', 'Si no compartes el portapapeles entre equipos, apágalo en Ditto › Opciones › Amigos.') }
+        elseif (-not $c -and $pg -eq 'vmms') { $c = @('Hyper-V: consola de las máquinas virtuales', 'normal', 'Servicio de Hyper-V; normal si usas máquinas virtuales.') }
         elseif (-not $c -and $pg -match '(?i)qbittorrent|utorrent|bittorrent|transmission|deluge|tixati|shiru') { $c = @('Torrent: recibe conexiones de otros usuarios', 'revisar', 'Normal mientras descargas o compartes; ciérralo si no lo usas.') }
         [ordered]@{ proto = $g[0].proto; dir = (@($g | ForEach-Object { if ($_.dir -in @('0.0.0.0', '::')) { 'todas las redes' } else { $_.dir } } | Select-Object -Unique) -join ', ')
                     puerto = $g[0].puerto; programa = $pg; que = $(if ($c) { $c[0] } else { '' }); nivel = $(if ($c) { $c[1] } elseif ($todas) { 'revisar' } else { 'normal' }); consejo = $(if ($c) { $c[2] } else { '' }) } } |

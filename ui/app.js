@@ -87,7 +87,9 @@
     if (!r.ok) throw new Error(j && j.error ? j.error : 'HTTP ' + r.status);
     return j;
   }
-  function aviso(texto) { $('aviso-texto').textContent = texto || ''; $('aviso').hidden = !texto; }
+  let avisoIr = '';
+  function aviso(texto, ir) { $('aviso-texto').textContent = texto || ''; $('aviso').hidden = !texto; avisoIr = texto && ir ? ir : ''; $('aviso-ver').hidden = !avisoIr; }
+  $('aviso-ver').addEventListener('click', () => { const d = avisoIr; aviso(''); navegar(d); });
   $('aviso-cerrar').addEventListener('click', () => aviso(''));
 
   // ---------- Navegación ----------
@@ -210,7 +212,10 @@
   let est = null;
   // La ventana avisa si puede volver a abrirse sola después de una actualización (las ventanas anteriores no pueden).
   let uiCargada = null, reiniciando = false, actualizando = false, puedeReabrir = false, reabriendo = false, clicActualizar = 0;
-  if (ventana && ventana.addEventListener) ventana.addEventListener('message', (e) => { if (e.data === 'ventana:reabre') puedeReabrir = true; });
+  if (ventana && ventana.addEventListener) ventana.addEventListener('message', (e) => {
+    if (e.data === 'ventana:reabre') puedeReabrir = true;
+    else if (typeof e.data === 'string' && e.data.startsWith('ir:')) navegar(e.data.slice(3));
+  });
   $('actualiza-btn').addEventListener('click', async () => {
     const b = $('actualiza-btn'), accion = b.dataset.accion || 'reiniciar';
     b.disabled = true;
@@ -557,6 +562,8 @@
     }
     sel.value = actual || '';
   }
+  // El motor (PowerShell) puede mandar un valor suelto donde se espera una lista: se normaliza siempre.
+  const aLista = (x) => Array.isArray(x) ? x : x == null || x === '' ? [] : [x];
   function boton(texto, fn) { return h('button', { class: 'btn mini', on: { click: fn } }, texto); }
   let conApp = '', conVista = 'lista', conLimite = 400;
   $('con-app').addEventListener('change', (e) => { conApp = e.target.value; conLimite = 400; pintarCon(); });
@@ -601,13 +608,13 @@
   $('srv-app').addEventListener('change', (e) => { srvApp = e.target.value; srvLimite = 500; srvs = []; refrescarVista(true); });
   function pintarSrv() {
     const q = $('srv-buscar').value.trim().toLowerCase();
-    const lista = srvs.filter((s) => !q || [s.host, ...(s.ips || []), ...(s.apps || []), ...(s.puertos || [])].some((x) => String(x || '').toLowerCase().includes(q)));
+    const lista = srvs.filter((s) => !q || [s.host, ...aLista(s.ips), ...aLista(s.apps), ...aLista(s.puertos)].some((x) => String(x || '').toLowerCase().includes(q)));
     $('srv-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' servidores' + (srvApp ? ' de ' + srvApp : '') + (srvInfo.aproximado ? ' · días anteriores: consumo total del servidor' : '');
     const filas = lista.slice(0, srvLimite).map((s) => h('tr', null,
-      h('td', null, s.host), h('td', { class: 'mono' }, (s.ips || []).join(', ')), h('td', null, (s.apps || []).join(', ')),
-      h('td', { class: 'mono' }, (s.puertos || []).join(', ')), h('td', null, (s.protos || []).map(nomProto).join(', ')), h('td', { class: 'num', 'data-v': s.n || 0 }, s.n || ''),
+      h('td', null, s.host), h('td', { class: 'mono' }, aLista(s.ips).join(', ')), h('td', null, aLista(s.apps).join(', ')),
+      h('td', { class: 'mono' }, aLista(s.puertos).join(', ')), h('td', null, aLista(s.protos).map(nomProto).join(', ')), h('td', { class: 'num', 'data-v': s.n || 0 }, s.n || ''),
       h('td', { class: 'num', 'data-v': s.d }, bytes(s.d)), h('td', { class: 'num', 'data-v': s.u }, bytes(s.u)), h('td', { class: 'num', 'data-v': s.t ? Date.parse(s.t) : null }, fechaCorta(s.t)),
-      h('td', { class: 'num' }, btnAcciones(() => itemsDestino(s.host, (s.ips || [])[0] || (esIp(s.host) ? s.host : ''), '')))));
+      h('td', { class: 'num' }, btnAcciones(() => itemsDestino(s.host, aLista(s.ips)[0] || (esIp(s.host) ? s.host : ''), '')))));
     llenar('srv-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 10 }, cargaVista ? leyendo(cargaVista) : 'No hay servidores registrados ' + textoPeriodo(srvPeriodo.valor()) + (srvApp ? ' para ' + srvApp : '') + '.'))]));
     $('srv-mas').replaceChildren(...(lista.length > srvLimite ? [boton('Mostrar ' + Math.min(500, lista.length - srvLimite) + ' más (' + (lista.length - srvLimite) + ' sin mostrar)', () => { srvLimite += 500; pintarSrv(); })] : []));
   }
@@ -705,6 +712,17 @@
       prog && !protegido(prog) && { t: 'Cerrar ' + prog, peligro: true, confirmar: '¿Cerrar ' + prog + '? Clic de nuevo', fn: () => hacer({ accion: 'terminar', app: prog }, (r) => prog + ' cerrado (' + r.procesos + ' procesos).') }];
   }
 
+  // Lleva a la sección donde se actúa sobre un aviso: «vista?clave=valor» (desde la notificación o el botón del aviso).
+  function navegar(dest) {
+    const [v, q] = String(dest || '').split('?'), p = new URLSearchParams(q || '');
+    if (!TITULOS[v]) return;
+    if (v === 'apps') { $('apps-buscar').value = p.get('buscar') || ''; }
+    if (v === 'conexiones') { conApp = p.get('app') || ''; conLimite = 400; conVista = 'lista'; document.querySelectorAll('#con-vista button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === 'lista' ? 'true' : 'false')); }
+    if (v === 'servidores') { srvApp = p.get('app') || ''; srvs = []; }
+    ir(v);
+    if (v === 'exposicion' && p.get('revision')) setTimeout(() => $('x-rev-resumen').scrollIntoView({ behavior: 'smooth', block: 'start' }), 400);
+  }
+
   // ---------- Exportar a CSV (se abre en Excel) ----------
   function descargarCsv(nombre, cab, filas) {
     const esc = (v) => { v = v == null ? '' : String(v).replace(/\s+/g, ' ').trim(); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
@@ -718,7 +736,7 @@
   $('con-exportar').addEventListener('click', () => descargarCsv('TetherLibre conexiones', ['Aplicación', 'Servidor', 'IP', 'Puerto', 'Red', 'Protocolo', 'Descarga (MB)', 'Subida (MB)', 'Inicio'],
     cons.filter((c) => !conApp || c.app === conApp).map((c) => [c.app, c.host, c.ip, c.puerto, c.red, nomProto(c.proto), mbx(c.d), mbx(c.u), c.inicio])));
   $('srv-exportar').addEventListener('click', () => descargarCsv('TetherLibre servidores', ['Servidor', 'IP', 'Aplicaciones', 'Puertos', 'Protocolo', 'Conexiones', 'Descarga (MB)', 'Subida (MB)', 'Último uso'],
-    srvs.map((s) => [s.host, (s.ips || []).join(' '), (s.apps || []).join(' '), (s.puertos || []).join(' '), (s.protos || []).map(nomProto).join(' '), s.n || 0, mbx(s.d), mbx(s.u), s.t])));
+    srvs.map((s) => [s.host, aLista(s.ips).join(' '), aLista(s.apps).join(' '), aLista(s.puertos).join(' '), aLista(s.protos).map(nomProto).join(' '), s.n || 0, mbx(s.d), mbx(s.u), s.t])));
   $('reg-exportar').addEventListener('click', async () => {
     try {
       let todo = [], desde = 0, total = 1;
@@ -734,8 +752,9 @@
     if (ultAlerta < 0 || max < ultAlerta) { ultAlerta = max; sessionStorage.setItem('tl-alerta', String(max)); return; }
     const nuevas = l.filter((a) => a.id > ultAlerta);
     if (!nuevas.length) return;
-    aviso(nuevas[nuevas.length - 1].msg);
-    nuevas.forEach((a) => avisarVentana('notificar:' + a.msg));
+    const ult = nuevas[nuevas.length - 1];
+    aviso(ult.msg, ult.ir);
+    nuevas.forEach((a) => avisarVentana('notificar:' + (a.ir || '') + '|' + a.msg));
     ultAlerta = max; sessionStorage.setItem('tl-alerta', String(max));
   }
 
@@ -834,14 +853,14 @@
           h('td', { class: 'num', 'data-v': x.activas }, x.activas ? String(x.activas) : ''), tdb(x.d), tdb(x.u), tdb(x.u + x.d), h('td', { 'data-v': x.u + x.d }, barra));
       }) : vacioFila(7, sinNada('No hay tráfico registrado'))));
     } else if (anSub === 'conversaciones') {
-      const lista = L.filter((x) => coincide([x.proto, nomProto(x.proto), x.ip, x.puerto, x.host, ...(x.apps || [])]));
+      const lista = L.filter((x) => coincide([x.proto, nomProto(x.proto), x.ip, x.puerto, x.host, ...aLista(x.apps)]));
       $('an-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' conversaciones';
       llenar('an-conv', ...(lista.length ? lista.slice(0, 600).map((x) => h('tr', null,
         h('td', null, nomProto(x.proto)), h('td', { class: 'mono' + (x.ip.includes(':') ? ' v6' : '') }, (x.ip.includes(':') ? '[' + x.ip + ']' : x.ip) + (x.puerto ? ':' + x.puerto : '')), h('td', null, x.host && x.host !== x.ip ? x.host : h('span', { class: 'tenue' }, 'sin nombre')),
         h('td', null, (x.apps || []).join(', ')), h('td', { class: 'num', 'data-v': x.n }, String(x.n)), tdb(x.d), tdb(x.u), tdb(x.u + x.d), tdf(x.desde), tdf(x.hasta)))
         : vacioFila(10, sinNada('No hay conversaciones registradas'))));
     } else if (anSub === 'extremos') {
-      const lista = L.filter((x) => coincide([x.ip, ...(x.hosts || []), ...(x.apps || []), ...(x.protos || [])]));
+      const lista = L.filter((x) => coincide([x.ip, ...aLista(x.hosts), ...aLista(x.apps), ...aLista(x.protos)]));
       $('an-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' extremos';
       llenar('an-ext', ...(lista.length ? lista.slice(0, 600).map((x) => h('tr', null,
         h('td', { class: 'mono' + (x.ip.includes(':') ? ' v6' : '') }, x.ip), h('td', null, (x.hosts || []).join(', ') || h('span', { class: 'tenue' }, 'sin nombre')), h('td', null, (x.apps || []).join(', ')),
@@ -851,7 +870,7 @@
     } else if (anSub === 'dns') {
       $('an-dns-sw').setAttribute('aria-checked', d.activo ? 'true' : 'false');
       const ESTADO = { 0: ['ok', 'ok'], 9003: ['no existe', 'mal'], 9501: ['sin registros', ''], 1460: ['tiempo agotado', 'mal'], 1223: ['cancelada', ''] };
-      const lista = (d.lista || []).filter((x) => coincide([x.app, x.nombre, x.tipo, ...(x.ips || [])]));
+      const lista = (d.lista || []).filter((x) => coincide([x.app, x.nombre, x.tipo, ...aLista(x.ips)]));
       $('an-cuenta').textContent = lista.length + ' consultas';
       llenar('an-dns', ...(lista.length ? lista.slice(0, 800).map((x) => {
         const e = ESTADO[x.estado] || ['error ' + x.estado, 'mal'];

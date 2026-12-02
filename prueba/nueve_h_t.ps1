@@ -40,7 +40,7 @@ function Get-NetFirewallProfile { @() }
 $x = Expuesto; "EXP abiertos=" + (($x.abiertos | % { "$($_.proto)$($_.puerto):$($_.nivel)" }) -join ',') + " salida=" + (($x.salida | % { "$($_.programa)=$($_.n)" }) -join ',') + " tunel=$($x.internosTunel) rango=$($x.rango)"
 # 4) revisión de seguridad con listas locales
 $dl = Join-Path $DirDatos 'listas'; New-Item -ItemType Directory -Force $dl | Out-Null
-"# feodo`n1.2.3.4`n" | Set-Content (Join-Path $dl 'feodo.txt'); "# tf`n0.0.0.0 malo.example`n127.0.0.1 localhost" | Set-Content (Join-Path $dl 'threatfox.txt'); "0.0.0.0 otro.example" | Set-Content (Join-Path $dl 'urlhaus.txt')
+"# feodo`n1.2.3.4`n" | Set-Content (Join-Path $dl 'feodo.txt'); "# tf`n0.0.0.0 malo.example`n127.0.0.1 localhost" | Set-Content (Join-Path $dl "urlhaus-filter.txt"); "otro.example`nsegundo.example" | Set-Content (Join-Path $dl "cert-pl.txt")
 $Revision = [hashtable]::Synchronized(@{ resultado = $null })
 $progs = @(@{ app = 'chrome.exe'; ruta = '/bin/ls'; bytes = 5MB }, @{ app = 'm.exe'; ruta = 'C:\Users\x\AppData\Local\Temp\m.exe'; bytes = 1 })
 & $RevisorSeguridad $Revision $Hilos $progs @('www.youtube.com', 'cdn.malo.example', 'pool.minexmr.com') @('1.2.3.4', '9.9.9.9') @('m.exe|5.6.7.8|3333|udp|pool.minexmr.com', 'chrome.exe|1.2.3.4|443|tls|www.youtube.com') $dl (Join-Path $DirDiag 'revision-seguridad.json') 'prueba'

@@ -56,3 +56,11 @@ $Revision.malIp = @{ '6.6.6.6' = 'Feodo Tracker' }; $Revision.malDom = @{ 'malo.
 $n0 = $E.alertas.Count
 Revisar-Destino 'x.exe' 'cdn.malo.example' '1.1.1.1'; Revisar-Destino 'x.exe' 'cdn.malo.example' '1.1.1.1'; Revisar-Destino 'y.exe' '6.6.6.6' '6.6.6.6'; Revisar-Destino 'z.exe' 'bueno.com' '2.2.2.2'
 "MALWARE avisos: $($E.alertas.Count - $n0) | $(($E.alertas | Select-Object -Last 2 | % { $_.msg.Substring(0,70) }) -join ' || ')"
+# conexiones del propio motor
+$E.tablaPuertos = @{ "tcp|50001" = $PID }; $E.tablaPuertosT = (Get-Date).AddSeconds(15); $E.connApp = @{}
+"PID propio: $(Pid-Puerto 'tcp' '50001')"
+$script:paso = 1
+function Clash($m,$r) { return '{"downloadTotal":9000,"uploadTotal":900,"connections":[{"id":"p1","metadata":{"network":"tcp","sourcePort":"50001","destinationIP":"9.9.9.9","destinationPort":"443","host":"hole.cert.pl","processPath":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"},"upload":30,"download":3000,"start":"2026-12-01T10:00:00Z"}]}' }
+$Ajustes.alertaNueva = $true; $n0 = $E.alertas.Count; Medir
+"MOTOR: snap app=$($E.snap[0].app) alertas nuevas=$($E.alertas.Count - $n0) appsDia=$(@($Datos.dia.apps.Keys) -contains 'TetherLibre (motor)')"
+Alerta 'aviso' 'prueba' 'apps?buscar=x.exe'; "ALERTA ir: $(($E.alertas | Select-Object -Last 1).ir)"

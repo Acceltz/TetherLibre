@@ -165,6 +165,12 @@ namespace TetherLibre
             bandeja.Text = "TetherLibre";
             bandeja.Visible = true;
             bandeja.DoubleClick += (s, e) => Mostrar();
+            bandeja.BalloonTipClicked += (s, e) =>
+            {
+                Mostrar();
+                string d = destinoAviso; destinoAviso = "";
+                if (d.Length > 0 && panelCargado) { try { web.CoreWebView2.PostWebMessageAsString("ir:" + d); } catch { } }
+            };
 
             latido.Interval = 4000;
             latido.Tick += Latido;
@@ -201,6 +207,7 @@ namespace TetherLibre
         }
 
         bool bandejaHecha;
+        string destinoAviso = "";
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -407,9 +414,17 @@ namespace TetherLibre
             else if (dePanel && m.StartsWith("abrir:")) AbrirEnlace(m.Substring(6));
             else if (dePanel && m.StartsWith("notificar:"))
             {
-                // Aviso junto al reloj (límite de datos, programa nuevo, revisión de seguridad).
-                string t = m.Substring(10).Trim();
-                if (t.Length > 0) { if (t.Length > 240) t = t.Substring(0, 240); try { bandeja.ShowBalloonTip(6000, "TetherLibre", t, ToolTipIcon.Warning); } catch { } }
+                // Aviso junto al reloj (límite de datos, programa nuevo, malware). Formato «destino|texto»: al tocarlo se abre
+                // la ventana en la sección del panel donde se puede actuar.
+                string t = m.Substring(10).Trim(), dest = "";
+                int barra = t.IndexOf('|');
+                if (barra >= 0 && barra < 200) { dest = t.Substring(0, barra); t = t.Substring(barra + 1).Trim(); }
+                if (t.Length > 0)
+                {
+                    if (t.Length > 240) t = t.Substring(0, 240);
+                    destinoAviso = dest;
+                    try { bandeja.ShowBalloonTip(8000, t.StartsWith("Posible malware") ? "TetherLibre · seguridad" : "TetherLibre", t, t.StartsWith("Posible malware") ? ToolTipIcon.Error : ToolTipIcon.Warning); } catch { }
+                }
             }
             else if (deAviso && m == "reintentar") { Iniciar().ContinueWith(t => { }); }
         }
