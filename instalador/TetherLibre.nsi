@@ -121,6 +121,9 @@ Section "Uninstall"
     DetailPrint "Cerrando TetherLibre…"
     Sleep 25000
   ${EndIf}
+  ; Las reglas del cortafuegos que crearon las opciones de torrents se quitan.
+  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Remove-NetFirewallRule -Group 'TetherLibre torrents' -ErrorAction SilentlyContinue"`
+  Pop $0
   ; Si se configuró para abrir con Windows, se quita.
   nsExec::Exec 'schtasks /Delete /TN "TetherLibre" /F'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TetherLibre"

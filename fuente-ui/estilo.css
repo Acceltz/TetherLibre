@@ -23,8 +23,8 @@
 
 * { box-sizing: border-box; }
 html { height: 100%; }
-body { min-height: 100%; margin: 0; }
 body {
+  min-height: 100%; margin: 0;
   background: var(--bg0); color: var(--tx);
   font: 400 14px/1.45 var(--sans);
   display: grid; grid-template-columns: 212px 1fr;
@@ -166,7 +166,7 @@ td { padding: 8px 12px; border-bottom: 1px solid var(--linea); vertical-align: t
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: var(--bg3); }
 td.num, th.num { text-align: right; white-space: nowrap; }
-td .ruta { display: block; font: 11px var(--mono); color: var(--tx3); word-break: break-all; margin-top: 2px; }
+td .ruta { display: block; font: 11px var(--mono); color: var(--tx3); margin-top: 2px; }
 td.vacio { color: var(--tx3); padding: 18px 12px; }
 .etq {
   display: inline-block; font: 500 10.5px var(--mono); letter-spacing: .04em; padding: 1px 6px; border: 1px solid var(--linea2); color: var(--tx2);
@@ -178,7 +178,7 @@ td.vacio { color: var(--tx3); padding: 18px 12px; }
 
 /* ---------- Registro ---------- */
 .registro { font-size: 13px; }
-.registro .ev { display: grid; grid-template-columns: 74px 96px 1fr; gap: 12px; padding: 7px 14px; border-bottom: 1px solid var(--linea); }
+.registro .ev { display: grid; grid-template-columns: 128px 96px 1fr; gap: 12px; padding: 7px 14px; border-bottom: 1px solid var(--linea); }
 .registro .ev:last-child { border-bottom: 0; }
 .registro .ev time { font: 12px var(--mono); color: var(--tx3); }
 
@@ -224,7 +224,7 @@ canvas.grafica.alta { height: 260px; }
 .leyenda .item i { width: 10px; height: 3px; display: inline-block; }
 .leyenda .item b { font-weight: 500; color: var(--tx2); }
 .separa-abajo { margin-bottom: 14px; }
-.botones { display: flex; gap: 8px; flex-wrap: wrap; }
+.botones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* ---------- Aviso de actualización ---------- */
 .actualiza { display: flex; align-items: center; gap: 14px; border: 1px solid var(--acento); color: var(--tx); background: color-mix(in srgb, var(--acento) 8%, transparent); padding: 9px 14px; margin-bottom: 18px; }
@@ -241,8 +241,7 @@ canvas.grafica.alta { height: 260px; }
 
 /* ---------- Gráfica a elección y tablas de análisis ---------- */
 .graf-cab { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
-.graf-cab h2 { margin: 0; }
-.graf-cab h2 { margin-right: auto; }
+.graf-cab h2 { margin: 0 auto 0 0; }
 .periodo { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .periodo[hidden] { display: none; }
 .periodo.inactivo { opacity: .5; }
@@ -272,13 +271,8 @@ canvas.grafica.alta { height: 260px; }
 .selector .opcion.fuerte span { font-weight: 600; }
 .selector .opcion input { accent-color: var(--acento); margin: 0; }
 .an-panel th, .an-panel td { padding-left: 9px; padding-right: 9px; }
-.an-panel td { overflow-wrap: anywhere; }
-.an-panel td:not(.num) { max-width: 300px; }
-.an-panel td.num { overflow-wrap: normal; }
-.an-panel td.mono:not(.v6) { overflow-wrap: normal; white-space: nowrap; }
 
 /* 9h: registro con fecha, botones «mostrar más», visor de capturas y revisión de seguridad */
-.registro .ev { grid-template-columns: 128px 96px 1fr; }
 .mas { display: flex; justify-content: center; padding: 10px 0 4px; }
 .mas:empty { display: none; }
 .visor { margin-top: 16px; }
@@ -303,6 +297,42 @@ canvas.grafica.alta { height: 260px; }
 .form-lim { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 6px 0 12px; }
 .form-lim label { display: grid; gap: 4px; font-size: 12.5px; color: var(--tx2); }
 .form-lim input { background: var(--bg1); border: 1px solid var(--linea); padding: 6px 8px; color: var(--tx); }
-.botones { display: flex; gap: 10px; align-items: center; }
 .separa-arriba { margin-top: 18px; }
 td.nowrap { white-space: nowrap; }
+
+/* 9k: filtros de Análisis y del visor */
+.filtros { margin-top: -4px; padding: 10px 12px; background: var(--bg1); border: 1px solid var(--linea); gap: 10px; }
+.filtros[hidden], .filtros [hidden] { display: none; }
+.filtros .buscar { min-width: 260px; flex: 1 1 260px; }
+.filtros .seg button { padding: 4px 10px; }
+.campo-min { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--tx2); }
+.campo-min input { width: 76px; background: var(--bg1); border: 1px solid var(--linea2); border-radius: 2px; padding: 4px 6px; font: 12.5px var(--mono); color: var(--tx); }
+.campo-min.activo input { border-color: var(--acento); color: var(--acento); }
+
+/* 9k: celdas de tamaño fijo; lo que no cabe termina en «…» y se ve completo al pasar el mouse */
+.tabla-caja td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabla-caja td .ruta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabla-caja td.vacio { white-space: normal; }
+.tabla-caja th { overflow: hidden; text-overflow: ellipsis; }
+table.fija { table-layout: fixed; }
+table.midiendo { width: auto; table-layout: auto; }
+
+/* 9k: barra horizontal arriba de las tablas y botones de inicio/fin */
+.barra-sup { overflow-x: auto; overflow-y: hidden; height: 12px; margin-bottom: 2px; }
+.barra-sup > div { height: 1px; }
+.barra-sup[hidden] { display: none; }
+.saltos { position: fixed; right: 18px; bottom: 18px; z-index: 5; display: flex; flex-direction: column; gap: 6px; }
+.saltos[hidden] { display: none; }
+.saltos .btn { width: 34px; height: 30px; padding: 0; font-size: 15px; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+
+/* 9k: tiempo sin TetherLibre en el historial */
+.hist button i.win, .leyenda .item i.hist-win { background: repeating-linear-gradient(135deg, var(--tx3) 0 2px, transparent 2px 5px); }
+
+/* 9k: mapa de conexiones por país */
+svg.mapa { display: block; width: 100%; height: auto; max-height: 52vh; }
+.mapa path { fill: var(--bg3); stroke: var(--linea2); stroke-width: .5; }
+.mapa path:hover { stroke: var(--tx); stroke-width: 1.2; }
+.mapa-pie { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--linea); font-size: 12.5px; }
+.mapa-escala { display: inline-flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--tx2); }
+.mapa-escala i { width: 140px; height: 8px; background: linear-gradient(90deg, color-mix(in srgb, var(--acento) 18%, var(--bg3)), var(--acento)); }
+#mapa-fuente { margin-left: auto; }

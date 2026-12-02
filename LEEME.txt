@@ -115,7 +115,13 @@ Panel         Estado, velocidad en vivo, consumo (total y por el celular), todas
               las redes conectadas (Wi-Fi con señal y canal, cable, USB, IP,
               puerta de enlace, DNS y tráfico), celular, protección, historial
               de consumo de cada día y las aplicaciones que más consumieron (clic
-              en un día del historial para ver las de ese día).
+              en un día del historial para ver las de ese día), y el resumen de
+              la revisión de seguridad con Revisar ahora y Ver detalle.
+              Tiempo sin TetherLibre: los lapsos en que estuvo cerrado o el PC
+              apagado o suspendido, con lo que Windows registró de cada
+              aplicación en ese lapso (Windows lo guarda por horas, así que es
+              aproximado; se consulta una hora después). También se marca en el
+              historial de cada día.
 Aplicaciones  Consumo por programa con cualquier red y bloqueo de un programa
               para que no use los datos del celular.
 Conexiones    Cada conexión abierta: programa, servidor, IP, puerto, datos y botón
@@ -132,6 +138,14 @@ Análisis      Gráfica por aplicación a elección (total, descarga o subida),
               Ver): paquetes con origen, destino, protocolo e información (DNS,
               sitio de TLS, HTTP, QUIC…), filtro y detalle en hexadecimal. También
               se abren en Wireshark.
+              Mapa: datos por país de las conexiones salientes del periodo o de
+              las conexiones entrantes del momento (la base de países es de
+              DB-IP, licencia CC BY 4.0, y se baja una vez al mes la primera vez
+              que se abre el mapa; el mapa es de Natural Earth).
+              Todas las pestañas tienen los mismos filtros: aplicación,
+              protocolo, TCP o UDP, consumo mínimo en MB y búsqueda; se recuerdan
+              al cerrar. El visor de capturas filtra por protocolo, TCP/UDP,
+              largo mínimo y texto.
               Aplicaciones, Servidores, Análisis y el Panel se pueden ver de hoy,
               ayer, 7 días, 30 días, todo el historial o un día guardado. La
               gráfica muestra el tráfico en vivo, por hora (un día) o por día
@@ -140,16 +154,20 @@ Juegos        Ping, mínimo, jitter, pérdida y picos a los servidores de League
               Legends y Valorant (a equipos de la red de Riot en la ciudad de cada
               servidor), de Fortnite (a los puntos de ping que publica Epic Games
               para cada región), a la partida en curso y a cualquier servidor;
-              modo en vivo.
+              modo en vivo. Cada medición queda guardada: la columna Última vez
+              muestra la anterior (también después de cerrar TetherLibre) y, al
+              pasar el mouse, su detalle y las últimas mediciones. Los servidores
+              que agregues se recuerdan.
 Exposición    Quién puede entrar a tu PC: conexiones entrantes, puertos que reciben
               conexiones (con qué es cada uno y qué conviene hacer) y estado del
               cortafuegos de Windows. Aparte cuenta las conexiones de salida UDP,
               que no son puertos abiertos. Incluye la revisión de seguridad: firma
               digital y carpeta de cada programa que usó la red, y los destinos de
-              los últimos 30 días comparados con listas públicas de malware
-              (Feodo Tracker de abuse.ch, URLhaus mediante malware-filter y la lista
-              de dominios peligrosos de CERT Polska). Corre sola al abrir y cada 6
-              horas, o con Revisar ahora.
+              los últimos 30 días comparados con listas públicas de malware y
+              phishing (Feodo Tracker de abuse.ch, URLhaus y phishing-filter
+              mediante malware-filter, la lista de dominios peligrosos de CERT
+              Polska, IPsum y Spamhaus DROP). Corre sola al abrir y cada 6 horas,
+              o con Revisar ahora.
 Registro      Todo el registro guardado (no solo la sesión actual): eventos de
               conexión, errores, avisos e intentos rechazados, con búsqueda.
 
@@ -186,10 +204,20 @@ AVISOS Y LÍMITES
     en Conexiones o la revisión de seguridad en Exposición.
   - Las conexiones que hace el propio TetherLibre (bajar las listas de malware,
     medir el ping) aparecen como «TetherLibre (motor)».
+  - Torrents (Ajustes): además de Torrent por el celular, se les puede quitar
+    la red local, las conexiones entrantes o ponerles un límite diario con
+    cualquier red (al pasarlo quedan sin red hasta el día siguiente). Todo
+    viene permitido; usa el cortafuegos de Windows y se quita al apagarlo o al
+    desinstalar TetherLibre.
 Ajustes       Monitoreo de red, modo discreto, DNS cifrado, tema claro u oscuro,
               iniciar con Windows, columnas de las tablas, acceso directo,
               historial y cierre. En todas las tablas: clic en un título para
-              ordenar y arrastrarlo (o Alt + flechas) para mover la columna.
+              ordenar y arrastrarlo (o Alt + flechas) para mover la columna; clic
+              derecho en los títulos restablece solo esa tabla. Las columnas
+              tienen ancho fijo: lo que no cabe termina en «…» y se ve completo al
+              pasar el mouse. Si una tabla no cabe a lo ancho, también tiene barra
+              arriba; en páginas largas aparecen botones para ir al inicio o al
+              final.
 
 
 PROTECCIÓN
@@ -239,4 +267,5 @@ LIMITACIONES
 Software incluido: sing-box (GPL-3.0, código en github.com/SagerNet/sing-box),
 adb de Android platform-tools (Google, vía scrcpy), Microsoft Edge WebView2 SDK
 (Microsoft) y las fuentes IBM Plex Sans, JetBrains Mono y Bai Jamjuree (SIL OFL
-1.1). Las licencias están en la carpeta licencias.
+1.1). Las licencias están en la carpeta licencias. Datos: IP Geolocation by
+DB-IP (db-ip.com, CC BY 4.0) y mapa de Natural Earth (dominio público).

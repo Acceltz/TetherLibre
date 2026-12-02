@@ -41,9 +41,11 @@ $x = Expuesto; "EXP abiertos=" + (($x.abiertos | % { "$($_.proto)$($_.puerto):$(
 # 4) revisión de seguridad con listas locales
 $dl = Join-Path $DirDatos 'listas'; New-Item -ItemType Directory -Force $dl | Out-Null
 "# feodo`n1.2.3.4`n" | Set-Content (Join-Path $dl 'feodo.txt'); "# tf`n0.0.0.0 malo.example`n127.0.0.1 localhost" | Set-Content (Join-Path $dl "urlhaus-filter.txt"); "otro.example`nsegundo.example" | Set-Content (Join-Path $dl "cert-pl.txt")
+"# Title: Phishing`n0.0.0.0 login-banco.phish.example" | Set-Content (Join-Path $dl 'phishing-filter.txt'); "198.51.100.141`n198.51.100.252" | Set-Content (Join-Path $dl 'ipsum-3.txt')
+'{"cidr":"1.10.16.0/20","sblid":"SBL256894","rir":"apnic"}' + "`n" + '{"cidr":"203.0.113.0/24","sblid":"SBL1","rir":"x"}' | Set-Content (Join-Path $dl 'spamhaus-drop.txt')
 $Revision = [hashtable]::Synchronized(@{ resultado = $null })
 $progs = @(@{ app = 'chrome.exe'; ruta = '/bin/ls'; bytes = 5MB }, @{ app = 'm.exe'; ruta = 'C:\Users\x\AppData\Local\Temp\m.exe'; bytes = 1 })
-& $RevisorSeguridad $Revision $Hilos $progs @('www.youtube.com', 'cdn.malo.example', 'pool.minexmr.com') @('1.2.3.4', '9.9.9.9') @('m.exe|5.6.7.8|3333|udp|pool.minexmr.com', 'chrome.exe|1.2.3.4|443|tls|www.youtube.com') $dl (Join-Path $DirDiag 'revision-seguridad.json') 'prueba'
+& $RevisorSeguridad $Revision $Hilos $progs @('www.youtube.com', 'cdn.malo.example', 'pool.minexmr.com', 'a.login-banco.phish.example') @('1.2.3.4', '9.9.9.9', '198.51.100.141', '1.10.20.7', '1.10.32.1', '203.0.113.200') @('m.exe|5.6.7.8|3333|udp|pool.minexmr.com', 'chrome.exe|1.2.3.4|443|tls|www.youtube.com') $dl (Join-Path $DirDiag 'revision-seguridad.json') 'prueba'
 $rr = $Revision.resultado
 "REV listas=" + (($rr.listas | % { "$($_.entradas)" }) -join ',') + " destinos=" + (($rr.destinos | % { "$($_.destino)<$($_.lista.Substring(0,8))>" }) -join ',') + " senales=" + (($rr.senales | % { "$($_.app):$($_.motivo.Substring(0,10))" }) -join ',') + " programas=" + (($rr.programas | % { "$($_.app):$($_.firma):$($_.nivel)" }) -join ',')
 "REV resumen: $($rr.resumen) | archivo: $(Test-Path (Join-Path $DirDiag 'revision-seguridad.json'))"

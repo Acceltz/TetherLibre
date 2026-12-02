@@ -76,12 +76,23 @@
       <div class="caja c6">
         <h2>Protección</h2>
         <div id="p-seguridad"></div>
+        <div class="graf-cab separa-arriba"><h2>Revisión de seguridad</h2><div class="botones"><button class="btn mini" id="p-rev-revisar">Revisar ahora</button><button class="btn mini" id="p-rev-ver">Ver detalle</button></div></div>
+        <p class="tenue" id="p-rev-resumen">Sin revisar todavía.</p>
+        <div id="p-rev-datos"></div>
       </div>
       <div class="caja c12">
         <div class="graf-cab"><h2>Historial de consumo</h2><span class="tenue" id="p-hist-resumen"></span></div>
         <div class="hist" id="p-hist" role="group" aria-label="Consumo de cada día"></div>
         <div class="hist-fechas" id="p-hist-fechas"></div>
-        <div class="leyenda"><span class="item"><i class="hist-total"></i>Todas las redes</span><span class="item"><i class="hist-cel"></i>Por el celular</span><span class="tenue">Clic en un día para ver sus aplicaciones.</span></div>
+        <div class="leyenda"><span class="item"><i class="hist-total"></i>Todas las redes</span><span class="item"><i class="hist-cel"></i>Por el celular</span><span class="item"><i class="hist-win"></i>Sin TetherLibre (lo que registró Windows)</span><span class="tenue">Clic en un día para ver sus aplicaciones.</span></div>
+      </div>
+      <div class="c12" id="p-brechas-c" hidden>
+        <h2>Tiempo sin TetherLibre</h2>
+        <p class="nota">Lapsos en que TetherLibre estuvo cerrado o el PC apagado o suspendido. El consumo de esos lapsos lo registra Windows por horas, así que es aproximado.</p>
+        <div class="tabla-caja"><table>
+          <thead><tr><th class="num">Desde</th><th class="num">Hasta</th><th class="num">Duración</th><th class="num">Windows registró</th><th>Aplicaciones</th></tr></thead>
+          <tbody id="p-brechas"></tbody>
+        </table></div>
       </div>
       <div class="caja c12">
         <div class="graf-cab"><h2 id="p-top-titulo">Aplicaciones con más consumo hoy</h2><div class="periodo" id="p-top-periodo"></div></div>
@@ -135,10 +146,18 @@
 
   <section class="vista" data-vista="analisis" hidden>
     <div class="barra-herr">
-      <div class="seg" id="an-sub"><button data-v="grafica" aria-pressed="true">Gráfica</button><button data-v="protocolos">Protocolos</button><button data-v="conversaciones">Conversaciones</button><button data-v="extremos">Extremos</button><button data-v="dns">Consultas DNS</button><button data-v="captura">Captura</button></div>
+      <div class="seg" id="an-sub"><button data-v="grafica" aria-pressed="true">Gráfica</button><button data-v="protocolos">Protocolos</button><button data-v="conversaciones">Conversaciones</button><button data-v="extremos">Extremos</button><button data-v="mapa">Mapa</button><button data-v="dns">Consultas DNS</button><button data-v="captura">Captura</button></div>
       <div class="periodo" id="an-periodo"></div>
-      <input class="buscar" id="an-buscar" type="search" placeholder="Filtrar" maxlength="80" hidden>
       <span class="cuenta" id="an-cuenta"></span>
+    </div>
+    <div class="barra-herr filtros" id="an-filtros">
+      <select class="dia-sel" id="anf-app" aria-label="Aplicación"><option value="">Todas las aplicaciones</option></select>
+      <select class="dia-sel" id="anf-proto" aria-label="Protocolo"><option value="">Todos los protocolos</option></select>
+      <select class="dia-sel" id="anf-estado" aria-label="Respuesta"><option value="">Todas las respuestas</option><option value="ok">Correctas</option><option value="error">Con error</option></select>
+      <div class="seg" id="anf-red" role="group" aria-label="Red"><button data-v="" aria-pressed="true">TCP y UDP</button><button data-v="tcp">TCP</button><button data-v="udp">UDP</button></div>
+      <label class="campo-min" id="anf-min-c">Desde <input type="number" id="anf-min" min="0" step="0.1" placeholder="0" aria-label="Consumo mínimo en MB"> MB</label>
+      <input class="buscar" id="an-buscar" type="search" placeholder="Buscar IP, servidor, puerto o aplicación" maxlength="80">
+      <button class="btn mini" id="anf-limpiar" hidden>Quitar filtros</button>
     </div>
     <div class="an-panel" data-sub="grafica">
       <div class="caja">
@@ -166,7 +185,7 @@
     </div>
     <div class="an-panel" data-sub="conversaciones" hidden>
       <div class="tabla-caja"><table>
-        <thead><tr><th>Protocolo</th><th>IP · puerto</th><th>Servidor</th><th>Aplicaciones</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th class="num">Primera</th><th class="num">Última</th></tr></thead>
+        <thead><tr><th>Protocolo</th><th>Red</th><th>IP · puerto</th><th>Servidor</th><th>Aplicaciones</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th class="num">Primera</th><th class="num">Última</th></tr></thead>
         <tbody id="an-conv"></tbody>
       </table></div>
     </div>
@@ -174,6 +193,17 @@
       <div class="tabla-caja"><table>
         <thead><tr><th>IP</th><th>Nombres</th><th>Aplicaciones</th><th>Puertos</th><th>Protocolos</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th class="num">Última</th></tr></thead>
         <tbody id="an-ext"></tbody>
+      </table></div>
+    </div>
+    <div class="an-panel" data-sub="mapa" hidden>
+      <div class="caja separa-abajo">
+        <div class="graf-cab"><h2 id="mapa-titulo">Datos por país</h2><div class="seg" id="mapa-dir"><button data-v="salientes" aria-pressed="true">Salientes</button><button data-v="entrantes">Entrantes ahora</button></div></div>
+        <svg class="mapa" id="mapa" viewBox="0 0 1000 394" role="img" aria-label="Mapa de conexiones por país"></svg>
+        <div class="mapa-pie"><span class="mapa-escala"><span>0</span><i></i><span id="mapa-max"></span></span><span class="tenue" id="mapa-nota"></span><button class="btn mini" id="mapa-fuente" title="Abre db-ip.com en el navegador">IP Geolocation by DB-IP</button></div>
+      </div>
+      <div class="tabla-caja"><table>
+        <thead><tr><th>País</th><th class="num">Conexiones</th><th class="num">IP</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th>Aplicaciones</th></tr></thead>
+        <tbody id="mapa-tabla"></tbody>
       </table></div>
     </div>
     <div class="an-panel" data-sub="dns" hidden>
@@ -202,10 +232,16 @@
       <div class="visor" id="cap-visor" hidden>
         <div class="barra-herr">
           <b id="cap-v-nombre"></b>
-          <input class="buscar" id="cap-v-filtro" type="search" placeholder="Filtrar: IP, puerto, protocolo o texto (tcp, udp, dns, tls, quic, icmp…)" maxlength="80">
-          <label class="tenue"><input type="checkbox" id="cap-v-dup" checked> Quitar copias repetidas</label>
           <span class="cuenta" id="cap-v-cuenta"></span>
           <button class="btn mini" id="cap-v-cerrar">Cerrar</button>
+        </div>
+        <div class="barra-herr filtros">
+          <select class="dia-sel" id="cap-v-proto" aria-label="Protocolo"><option value="">Todos los protocolos</option></select>
+          <div class="seg" id="cap-v-red" role="group" aria-label="Red"><button data-v="" aria-pressed="true">Todo</button><button data-v="tcp">TCP</button><button data-v="udp">UDP</button><button data-v="otro">Otros</button></div>
+          <label class="campo-min">Desde <input type="number" id="cap-v-min" min="0" step="1" placeholder="0" aria-label="Largo mínimo en bytes"> bytes</label>
+          <input class="buscar" id="cap-v-filtro" type="search" placeholder="Buscar IP, puerto o texto (dns, tls, quic, icmp…)" maxlength="80">
+          <label class="tenue"><input type="checkbox" id="cap-v-dup" checked> Quitar copias repetidas</label>
+          <button class="btn mini" id="cap-v-limpiar" hidden>Quitar filtros</button>
         </div>
         <div class="tabla-caja visor-lista"><table>
           <thead><tr><th class="num">N.º</th><th class="num">Tiempo</th><th>Origen</th><th>Destino</th><th>Protocolo</th><th class="num">Largo</th><th>Información</th></tr></thead>
@@ -227,7 +263,7 @@
       <div class="c12">
         <h2>Partida en curso</h2>
         <div class="tabla-caja"><table>
-          <thead><tr><th>Juego</th><th>Servidor</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <thead><tr><th>Juego</th><th>Servidor</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th class="fijo">Últimos 60 s</th><th class="num">Hora</th><th class="num">Última vez</th><th></th></tr></thead>
           <tbody id="j-vivo"></tbody>
         </table></div>
       </div>
@@ -235,21 +271,21 @@
         <h2>League of Legends · servidores</h2>
         <p class="nota">Los servidores de juego de Riot no responden ping: se mide a un equipo de la red de Riot que sí responde, en la misma ciudad del servidor. Si ninguno responde, se mide al centro de datos de AWS de esa ciudad o del más cercano.</p>
         <div class="tabla-caja"><table>
-          <thead><tr><th>Región</th><th>Ciudad</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <thead><tr><th>Región</th><th>Ciudad</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th class="fijo">Últimos 60 s</th><th class="num">Hora</th><th class="num">Última vez</th><th></th></tr></thead>
           <tbody id="j-lol"></tbody>
         </table></div>
       </div>
       <div class="c12">
         <h2>Valorant · servidores</h2>
         <div class="tabla-caja"><table>
-          <thead><tr><th>Región</th><th>Ciudad</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <thead><tr><th>Región</th><th>Ciudad</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th class="fijo">Últimos 60 s</th><th class="num">Hora</th><th class="num">Última vez</th><th></th></tr></thead>
           <tbody id="j-val"></tbody>
         </table></div>
       </div>
       <div class="c12">
         <h2>Fortnite · servidores</h2>
         <div class="tabla-caja"><table>
-          <thead><tr><th>Región</th><th>Zona</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <thead><tr><th>Región</th><th>Zona</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th class="fijo">Últimos 60 s</th><th class="num">Hora</th><th class="num">Última vez</th><th></th></tr></thead>
           <tbody id="j-fn"></tbody>
         </table></div>
       </div>
@@ -260,7 +296,7 @@
           <button class="btn" id="j-medir-host">Medir</button>
         </div>
         <div class="tabla-caja"><table>
-          <thead><tr><th>Servidor</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <thead><tr><th>Servidor</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th class="fijo">Últimos 60 s</th><th class="num">Hora</th><th class="num">Última vez</th><th></th></tr></thead>
           <tbody id="j-propios"></tbody>
         </table></div>
       </div>
@@ -350,6 +386,18 @@
           <button class="interruptor" id="aj-torrent" role="switch" aria-checked="true" aria-label="Torrent por el celular"></button>
         </div>
         <div class="ajuste">
+          <div><b>Torrents sin acceso a la red local</b><p>Los programas de torrent no pueden ver ni conectarse a los equipos de la casa (router, otros PC, celulares, impresoras). Usa el cortafuegos de Windows y sigue activo con TetherLibre cerrado.</p></div>
+          <button class="interruptor" id="aj-t-lan" role="switch" aria-checked="false" aria-label="Torrents sin acceso a la red local"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Torrents sin conexiones entrantes</b><p>Nadie les puede abrir conexión desde afuera. Siguen descargando, pero comparten menos.</p></div>
+          <button class="interruptor" id="aj-t-ent" role="switch" aria-checked="false" aria-label="Torrents sin conexiones entrantes"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Límite diario de los torrents</b><p>Con cualquier red. Al pasarlo quedan sin red hasta el día siguiente (se les devuelve cuando TetherLibre está abierto).</p><p class="tenue" id="aj-t-estado"></p></div>
+          <div class="botones"><label class="campo-min"><input type="number" id="aj-t-lim" min="0" step="100" placeholder="sin límite" aria-label="Límite diario de los torrents en MB"> MB</label><button class="btn mini" id="aj-t-guardar">Guardar</button></div>
+        </div>
+        <div class="ajuste">
           <div><b>DNS cifrado</b><p>Con los datos del celular, los nombres se resuelven por HTTPS a través del celular.</p></div>
           <div class="opciones" id="aj-dns">
             <label><input type="radio" name="dns" value="cloudflare"> Cloudflare</label>
@@ -369,8 +417,8 @@
           <button class="btn peligro" id="aj-borrar">Borrar</button>
         </div>
         <div class="ajuste">
-          <div><b>Columnas de las tablas</b><p>Haz clic en un título para ordenar y arrástralo para moverlo. Esto vuelve al orden original.</p></div>
-          <button class="btn" id="aj-columnas">Restablecer</button>
+          <div><b>Columnas de las tablas</b><p>Haz clic en un título para ordenar y arrástralo para moverlo. Para volver al orden original de una sola tabla, haz clic derecho en sus títulos; este botón restablece todas.</p></div>
+          <button class="btn" id="aj-columnas">Restablecer todas</button>
         </div>
         <div class="ajuste">
           <div><b>Iniciar con Windows</b><p id="aj-inicio-nota">Abre TetherLibre junto al reloj al entrar a Windows.</p></div>
@@ -426,6 +474,7 @@
       </div>
     </div>
   </section>
+  <div class="saltos" id="saltos" hidden><button class="btn mini" id="ir-arriba" title="Ir al inicio" aria-label="Ir al inicio">↑</button><button class="btn mini" id="ir-abajo" title="Ir al final" aria-label="Ir al final">↓</button></div>
 </main>
 </body>
 </html>

@@ -54,7 +54,7 @@ Guardar-Ajustes; $a2 = Cargar-Ajustes; "RECARGA: dominios=$(@($a2.dominiosBloq) 
 # aviso de malware en el momento
 $Revision.malIp = @{ '6.6.6.6' = 'Feodo Tracker' }; $Revision.malDom = @{ 'malo.example' = 'ThreatFox' }
 $n0 = $E.alertas.Count
-Revisar-Destino 'x.exe' 'cdn.malo.example' '1.1.1.1'; Revisar-Destino 'x.exe' 'cdn.malo.example' '1.1.1.1'; Revisar-Destino 'y.exe' '6.6.6.6' '6.6.6.6'; Revisar-Destino 'z.exe' 'bueno.com' '2.2.2.2'
+Revisar-Destino 'x.exe' 'cdn.malo.example' '1.1.1.1'; Revisar-Destino 'x.exe' 'cdn.malo.example' '1.1.1.1'; Revisar-Destino 'y.exe' '6.6.6.6' '6.6.6.6'; Revisar-Destino 'z.exe' 'bueno.com' '2.2.2.2'; $Revision.malRed = @{ 1 = [Collections.ArrayList]@(,@(17436672L, 17440767L, 'Spamhaus DROP')) }; Revisar-Destino 'w.exe' 'raro.example' '1.10.20.7'; Revisar-Destino 'w.exe' '' '1.10.32.1'
 "MALWARE avisos: $($E.alertas.Count - $n0) | $(($E.alertas | Select-Object -Last 2 | % { $_.msg.Substring(0,70) }) -join ' || ')"
 # conexiones del propio motor
 $E.tablaPuertos = @{ "tcp|50001" = $PID }; $E.tablaPuertosT = (Get-Date).AddSeconds(15); $E.connApp = @{}
