@@ -1,0 +1,951 @@
+'use strict';
+(() => {
+  // ---------- Sesión: la clave llega en el fragmento de la URL y se borra de la barra ----------
+  const m = location.hash.match(/t=([A-Za-z0-9_-]{43,64})/);
+  if (m) { sessionStorage.setItem('tl-clave', m[1]); history.replaceState(null, '', location.pathname); }
+  const CLAVE = sessionStorage.getItem('tl-clave');
+
+  const $ = (id) => document.getElementById(id);
+  function h(tag, props, ...hijos) {
+    const e = document.createElement(tag);
+    if (props) for (const [k, v] of Object.entries(props)) {
+      if (v == null) continue;
+      if (k === 'class') e.className = v;
+      else if (k === 'on') for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
+      else if (k.startsWith('aria-') || k.startsWith('data-')) e.setAttribute(k, v);
+      else e[k] = v;
+    }
+    for (const c of hijos.flat()) {
+      if (c == null || c === false) continue;
+      e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return e;
+  }
+
+  const tema = localStorage.getItem('tl-tema') || 'oscuro';
+  document.documentElement.dataset.tema = tema;
+  // Dentro de la aplicación de escritorio (WebView2) el panel le avisa a la ventana del tema y del cierre.
+  const ventana = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+  const avisarVentana = (m) => { if (ventana) ventana.postMessage(m); };
+  avisarVentana('tema:' + tema);
+
+  if (!CLAVE) {
+    document.body.replaceChildren(h('div', { class: 'sin-sesion' },
+      h('div', null, h('h1', null, 'TetherLibre'), h('p', { class: 'sub' }, 'Abre TetherLibre desde su ícono.'))));
+    return;
+  }
+
+  // ---------- Formatos ----------
+  const nf1 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
+  function bytes(n) {
+    n = Number(n) || 0;
+    const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? Math.round(n) : nf1.format(n)) + ' ' + u[i];
+  }
+  function bits(bps) {
+    let n = (Number(bps) || 0) * 8;
+    const u = ['b/s', 'kb/s', 'Mb/s', 'Gb/s']; let i = 0;
+    while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+    return (i === 0 ? Math.round(n) : nf1.format(n)) + ' ' + u[i];
+  }
+  function duracion(desde) {
+    if (!desde) return '';
+    const s = Math.max(0, Math.floor((Date.now() - new Date(desde).getTime()) / 1000));
+    const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+    return (hh ? hh + ' h ' : '') + String(mm).padStart(hh ? 2 : 1, '0') + ' min ' + String(ss).padStart(2, '0') + ' s';
+  }
+  function corto(desde) {
+    if (!desde) return '';
+    const s = Math.max(0, Math.floor((Date.now() - new Date(desde).getTime()) / 1000));
+    if (s < 60) return s + ' s';
+    if (s < 3600) return Math.floor(s / 60) + ' min';
+    return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+  }
+  function hora(t) { return t ? String(t).slice(11, 19) : ''; }
+  function fechaCorta(t) { return t ? String(t).slice(5, 10).split('-').reverse().join('/') + ' ' + String(t).slice(11, 16) : ''; }
+  const FASES = {
+    detenido: ['Datos del celular apagados', ''], instalando: ['Preparando', 'medio'], esperando: ['Esperando al celular', 'medio'],
+    motor: ['Preparando el celular', 'medio'], copiando: ['Copiando el motor', 'medio'], canal: ['Abriendo el canal', 'medio'],
+    iniciando: ['Iniciando', 'medio'], reiniciando: ['Reiniciando', 'medio'], conectado: ['Conectado', 'ok'], reconectando: ['Reconectando', 'medio'], error: ['Error', 'mal']
+  };
+
+  // ---------- API ----------
+  let caido = false;
+  async function api(ruta, cuerpo) {
+    const op = { method: cuerpo ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + CLAVE }, cache: 'no-store' };
+    if (cuerpo) { op.headers['Content-Type'] = 'application/json'; op.body = JSON.stringify(cuerpo); }
+    const ctl = new AbortController(), plazo = setTimeout(() => ctl.abort(), 8000);
+    op.signal = ctl.signal;
+    let r;
+    try { r = await fetch('/api/' + ruta, op); }
+    catch (e) { throw new Error(e && e.name === 'AbortError' ? 'el servidor tardó demasiado en responder' : 'red'); }
+    finally { clearTimeout(plazo); }
+    if (r.status === 401) throw new Error('clave');
+    let j = null;
+    try { j = await r.json(); } catch (e) { if (r.ok) throw new Error('respuesta no válida del servidor'); }
+    if (!r.ok) throw new Error(j && j.error ? j.error : 'HTTP ' + r.status);
+    return j;
+  }
+  function aviso(texto) { $('aviso-texto').textContent = texto || ''; $('aviso').hidden = !texto; }
+  $('aviso-cerrar').addEventListener('click', () => aviso(''));
+
+  // ---------- Navegación ----------
+  const TITULOS = { panel: 'Panel', apps: 'Aplicaciones', conexiones: 'Conexiones', servidores: 'Servidores', analisis: 'Análisis', juegos: 'Juegos', exposicion: 'Exposición', registro: 'Registro', ajustes: 'Ajustes' };
+  let vista = 'panel';
+  function ir(v) {
+    vista = v;
+    document.querySelectorAll('.vista').forEach((s) => { s.hidden = s.dataset.vista !== v; });
+    document.querySelectorAll('.nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.ir === v ? 'page' : 'false'));
+    $('titulo').textContent = TITULOS[v];
+    cargaVista = 0;
+    if (v === 'panel' && typeof pintarHist === 'function' && diasHist.length) pintarHist();
+    refrescarVista(true);
+  }
+  document.querySelectorAll('.nav button').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir)));
+
+  function segmentado(id, alCambiar) {
+    const cont = $(id);
+    cont.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      cont.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+      alCambiar(b.dataset.v);
+    });
+    return () => (cont.querySelector('[aria-pressed="true"]') || {}).dataset?.v ?? '';
+  }
+
+  // ---------- Columnas: clic en el título ordena, arrastrarlo lo mueve; se recuerda por tabla ----------
+  const COLS = 'tl-columnas';
+  let colsGuardadas = {};
+  try { colsGuardadas = JSON.parse(localStorage.getItem(COLS) || '{}') || {}; } catch (e) { colsGuardadas = {}; }
+  const tablas = {};
+  function guardarCols() { try { localStorage.setItem(COLS, JSON.stringify(colsGuardadas)); } catch (e) { /* sin almacenamiento */ } }
+  const ordenInicial = (n) => [...Array(n).keys()];
+  function prepararTabla(tbody) {
+    const tabla = tbody.closest('table'), fila = tabla && tabla.tHead && tabla.tHead.rows[0];
+    if (!fila) return;
+    const ths = [...fila.cells], n = ths.length, g = colsGuardadas[tbody.id] || {};
+    const valido = Array.isArray(g.orden) && g.orden.length === n && [...g.orden].sort((a, b) => a - b).every((v, i) => v === i);
+    const t = { id: tbody.id, tbody, fila, ths, orden: valido ? g.orden : ordenInicial(n),
+      col: Number.isInteger(g.col) && g.col < n ? g.col : null, dir: g.dir === -1 ? -1 : 1, arrastra: null };
+    tablas[t.id] = t;
+    ths.forEach((th, i) => {
+      const conTitulo = th.textContent.trim() !== '';
+      th.draggable = true;
+      th.classList.add('movible');
+      if (conTitulo) { th.classList.add('ordenable'); th.tabIndex = 0; th.title = 'Clic para ordenar · arrastra (o Alt + flechas) para mover la columna'; }
+      th.addEventListener('click', () => { if (conTitulo) ordenarPor(t, i); });
+      th.addEventListener('keydown', (e) => {
+        if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          e.preventDefault();
+          const p = t.orden.indexOf(i), q = p + (e.key === 'ArrowLeft' ? -1 : 1);
+          if (q >= 0 && q < t.orden.length) { moverCol(t, i, t.orden[q]); th.focus(); }
+          return;
+        }
+        if (conTitulo && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ordenarPor(t, i); }
+      });
+      th.addEventListener('dragstart', (e) => { t.arrastra = i; th.classList.add('arrastrando'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(i)); } catch (er) { /* nada */ } });
+      th.addEventListener('dragend', () => { th.classList.remove('arrastrando'); ths.forEach((x) => x.classList.remove('destino')); t.arrastra = null; });
+      th.addEventListener('dragover', (e) => { if (t.arrastra == null || t.arrastra === i) return; e.preventDefault(); ths.forEach((x) => x.classList.toggle('destino', x === th)); });
+      th.addEventListener('drop', (e) => { e.preventDefault(); if (t.arrastra != null && t.arrastra !== i) moverCol(t, t.arrastra, i); });
+    });
+    aplicarCols(t.id);
+  }
+  function guardarTabla(t) { colsGuardadas[t.id] = { orden: t.orden, col: t.col, dir: t.dir }; guardarCols(); }
+  function ordenarPor(t, i) {
+    if (t.col !== i) { t.col = i; t.dir = 1; } else if (t.dir === 1) t.dir = -1; else { t.col = null; t.dir = 1; }
+    guardarTabla(t); aplicarCols(t.id);
+  }
+  function moverCol(t, de, a) {
+    const ida = t.orden.indexOf(de) < t.orden.indexOf(a);
+    const o = t.orden.filter((x) => x !== de);
+    o.splice(o.indexOf(a) + (ida ? 1 : 0), 0, de);
+    t.orden = o; guardarTabla(t); aplicarCols(t.id);
+  }
+  // Las celdas se guardan en su orden original al crear la fila; así se pueden volver a acomodar sin perderlo.
+  function celdas(tr) { if (!tr._orig) tr._orig = [...tr.cells]; return tr._orig; }
+  function valorCelda(td) {
+    if (!td) return null;
+    const v = td.dataset.v;
+    if (v !== undefined && v !== '') { const num = Number(v); return Number.isFinite(num) ? num : v; }
+    const x = td.textContent.trim();
+    return x === '' || x === '—' ? null : x;
+  }
+  function comparar(x, y) {
+    if (x === null && y === null) return 0;
+    if (x === null) return 1;
+    if (y === null) return -1;
+    if (typeof x === 'number' && typeof y === 'number') return x - y;
+    return String(x).localeCompare(String(y), 'es', { numeric: true, sensitivity: 'base' });
+  }
+  function aplicarCols(id) {
+    const t = tablas[id]; if (!t) return;
+    t.fila.replaceChildren(...t.orden.map((i) => t.ths[i]));
+    t.ths.forEach((th, i) => {
+      th.classList.toggle('asc', t.col === i && t.dir === 1);
+      th.classList.toggle('desc', t.col === i && t.dir === -1);
+      if (th.classList.contains('ordenable')) th.setAttribute('aria-sort', t.col === i ? (t.dir === 1 ? 'ascending' : 'descending') : 'none');
+    });
+    const filas = [...t.tbody.rows], n = t.ths.length;
+    const datos = filas.filter((tr) => celdas(tr).length === n), otras = filas.filter((tr) => celdas(tr).length !== n);
+    if (t.col != null) {
+      const pos = new Map(datos.map((tr, k) => [tr, k]));
+      datos.sort((a, b) => {
+        const x = valorCelda(celdas(a)[t.col]), y = valorCelda(celdas(b)[t.col]);
+        if (x === null || y === null) return comparar(x, y) || pos.get(a) - pos.get(b);
+        return t.dir * comparar(x, y) || pos.get(a) - pos.get(b);
+      });
+    }
+    datos.forEach((tr) => tr.replaceChildren(...t.orden.map((i) => celdas(tr)[i])));
+    t.tbody.replaceChildren(...datos, ...otras);
+  }
+  function llenar(id, ...filas) { $(id).replaceChildren(...filas); aplicarCols(id); }
+  function restablecerCols() {
+    colsGuardadas = {}; guardarCols();
+    Object.values(tablas).forEach((t) => { t.orden = ordenInicial(t.ths.length); t.col = null; t.dir = 1; aplicarCols(t.id); });
+  }
+  document.querySelectorAll('.tabla-caja tbody[id]').forEach(prepararTabla);
+
+  // ---------- Estado general ----------
+  let est = null;
+  // La ventana avisa si puede volver a abrirse sola después de una actualización (las ventanas anteriores no pueden).
+  let uiCargada = null, reiniciando = false, actualizando = false, puedeReabrir = false, reabriendo = false, clicActualizar = 0;
+  if (ventana && ventana.addEventListener) ventana.addEventListener('message', (e) => { if (e.data === 'ventana:reabre') puedeReabrir = true; });
+  $('actualiza-btn').addEventListener('click', async () => {
+    const b = $('actualiza-btn'), accion = b.dataset.accion || 'reiniciar';
+    b.disabled = true;
+    if (accion === 'actualizar') {
+      try { await api('actualizar', {}); actualizando = true; clicActualizar = Date.now(); $('actualiza-texto').textContent = 'Confirma la instalación en el cuadro que apareció en la pantalla.'; b.hidden = true; }
+      catch (e) { aviso(e.message); }
+      finally { b.disabled = false; }
+      return;
+    }
+    reiniciando = true; b.hidden = true;
+    $('actualiza-texto').textContent = 'Reiniciando el motor… TetherLibre vuelve solo en unos segundos.';
+    try { await api('reiniciar', {}); } catch (e) { /* el motor se cierra al reiniciarse */ }
+  });
+  function reabrirVentana() {
+    // La ventana nueva quedó instalada: se le pide a la ventana que se cierre y abra la versión nueva (el motor sigue).
+    if (reabriendo) return;
+    reabriendo = true;
+    api('reabrir', {}).catch(() => { }).finally(() => avisarVentana('reabrir'));
+  }
+  function pintarActualiza() {
+    const pend = est.actualizacion || [], b = $('actualiza-btn');
+    let texto = '', accion = '';
+    // Si se respondió «No» en el cuadro de Windows, la actualización sigue pendiente y se puede volver a pedir.
+    if (actualizando && !est.confirmando && pend.length && Date.now() - clicActualizar > 4000) actualizando = false;
+    if (est.reabrir && puedeReabrir) { texto = 'Abriendo la versión nueva de TetherLibre…'; reabrirVentana(); }
+    else if (est.reabrir) texto = 'La actualización quedó instalada. Cierra TetherLibre con «Salir de TetherLibre» (icono junto al reloj de Windows) y ábrelo de nuevo; desde esta versión las actualizaciones se terminan solas.';
+    else if (reabriendo) texto = 'Abriendo la versión nueva de TetherLibre…';
+    else if (est.confirmando) texto = 'Confirma la instalación en el cuadro que apareció en la pantalla.';
+    else if (pend.length) { texto = 'Hay una actualización lista para instalar: ' + pend.map((x) => x.archivo).join(', ') + '.'; accion = 'actualizar'; }
+    else if (est.motorNuevo) { texto = 'Hay una versión nueva del motor de TetherLibre.'; accion = 'reiniciar'; }
+    $('actualiza').hidden = !texto;
+    $('actualiza-texto').textContent = texto;
+    b.hidden = !accion;
+    if (accion) { b.textContent = accion === 'actualizar' ? 'Instalar' : 'Reiniciar ahora'; b.dataset.accion = accion; }
+  }
+  let pidiendoEstado = false;
+  async function refrescarEstado() {
+    if (pidiendoEstado) return;
+    pidiendoEstado = true;
+    try {
+      est = await api('estado');
+      if (caido) { caido = false; aviso(''); reiniciando = false; actualizando = false; }
+      // Si se instaló una interfaz nueva, el panel se recarga solo; si cambió el motor, se ofrece reiniciarlo.
+      if (est.ui && uiCargada && est.ui !== uiCargada) { location.reload(); return; }
+      if (est.ui && !uiCargada) uiCargada = est.ui;
+      if (!reiniciando) pintarActualiza();
+      pintarEstado();
+    } catch (e) {
+      caido = true;
+      if (e.message !== 'clave' && e.message !== 'red' && !/tardó/.test(e.message)) console.error(e);
+      aviso(e.message === 'clave' ? 'La sesión del panel cambió. Cierra TetherLibre y vuelve a abrirlo.'
+        : reiniciando || actualizando || reabriendo ? ''
+        : 'TetherLibre no responde. Si aparece «TetherLibre se detuvo», pulsa «Volver a intentar»; si no se recupera, ciérralo y vuelve a abrirlo.');
+      if (reiniciando || actualizando) { $('actualiza').hidden = false; $('actualiza-btn').hidden = true; $('actualiza-texto').textContent = 'Instalando y reiniciando TetherLibre… vuelve solo en unos segundos.'; }
+      $('mini-texto').textContent = 'Sin conexión con el servidor';
+      $('mini-punto').style.background = 'var(--mal)';
+      $('btn-conectar').disabled = true;
+    }
+    finally { pidiendoEstado = false; }
+  }
+
+  // ---------- Redes conectadas ----------
+  const CATEGORIA = { Public: 'pública', Private: 'privada', DomainAuthenticated: 'de dominio' };
+  const TIPO_RED = { 'Wi-Fi': 'Wi-Fi', Ethernet: 'Cable', USB: 'USB', Virtual: 'Virtual', TetherLibre: 'TetherLibre', Otra: 'Otra' };
+  function velEnlace(bps) { return bps > 0 && bps < 1e12 ? (bps >= 1e9 ? nf1.format(bps / 1e9) + ' Gb/s' : nf1.format(bps / 1e6) + ' Mb/s') : ''; }
+  function pintarRedes(lista) {
+    const cont = $('p-redes'); if (!cont || cont.offsetParent === null) return;
+    if (!lista || !lista.length) { cont.replaceChildren(h('div', { class: 'caja tenue' }, 'Buscando redes…')); return; }
+    cont.replaceChildren(...lista.map((r) => {
+      const w = r.wifi;
+      const titulo = r.tipo === 'TetherLibre' ? 'Túnel de TetherLibre' : (w && w.ssid) || r.red || r.nombre;
+      const filas = [];
+      const fila = (a, b, cls) => { if (b) filas.push(h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b))); };
+      if (r.tipo === 'TetherLibre') fila('Función', est && est.modo === 'celular' ? 'Lleva el tráfico a los datos del celular' : 'Observa el tráfico; sale por la red normal');
+      fila('Adaptador', r.nombre + (r.descripcion && r.descripcion !== r.nombre ? ' · ' + r.descripcion : ''));
+      if (w) {
+        fila('Señal', [w.senal, w.banda, w.canal ? 'canal ' + w.canal : '', w.radio].filter(Boolean).join(' · '));
+        fila('Velocidad Wi-Fi', w.bajada || w.subida ? '↓ ' + (w.bajada || '—') + ' · ↑ ' + (w.subida || '—') + ' Mb/s' : '', 'num');
+        fila('Seguridad', w.seguridad);
+      } else fila('Velocidad del enlace', velEnlace(r.velocidad), 'num');
+      fila('IPv4', (r.ipv4 || []).join(', '), 'mono');
+      fila('IPv6', (r.ipv6 || []).join(', '), 'mono');
+      fila('Puerta de enlace', (r.puerta || []).join(', '), 'mono');
+      fila('DNS', (r.dns || []).join(', '), 'mono');
+      fila('Tráfico ahora', '↓ ' + bits(r.bajada) + ' · ↑ ' + bits(r.subida), 'num');
+      fila('Desde que se conectó', '↓ ' + bytes(r.rx) + ' · ↑ ' + bytes(r.tx), 'num');
+      fila('Tipo de red', CATEGORIA[r.categoria] ? 'red ' + CATEGORIA[r.categoria] : '');
+      fila('MAC', r.mac && r.mac !== '' ? r.mac : '', 'mono');
+      const etq = [h('span', { class: 'etq' }, TIPO_RED[r.tipo] || r.tipo)];
+      if (r.principal) etq.push(h('span', { class: 'etq ok' }, 'salida a internet'));
+      if (r.conectividad) etq.push(h('span', { class: 'etq ' + (r.conectividad === 'Internet' ? 'est' : 'pir') }, r.conectividad));
+      return h('div', { class: 'caja red' + (r.principal ? ' principal' : '') }, h('div', { class: 'red-cab' }, h('b', null, titulo), h('div', { class: 'etiquetas' }, etq)), filas);
+    }));
+  }
+
+  function pintarEstado() {
+    let [nombre, clase] = FASES[est.fase] || [est.fase, ''];
+    if (est.fase === 'conectado') nombre = 'Datos del celular';
+    if (est.fase === 'detenido') { nombre = est.modo === 'monitor' ? 'Monitoreando' : 'En reposo'; clase = est.modo === 'monitor' ? 'est' : ''; }
+    const color = clase === 'ok' ? 'var(--acento)' : clase === 'medio' ? 'var(--pirita)' : clase === 'mal' ? 'var(--mal)' : clase === 'est' ? 'var(--estructura)' : 'var(--tx3)';
+    $('mini-punto').style.background = color;
+    $('mini-texto').textContent = nombre;
+    $('mini-version').textContent = 'versión ' + (est.versionApp || '—') + ' · sing-box ' + est.version;
+    const bc = $('btn-conectar');
+    bc.disabled = false;
+    if (est.quiere) { bc.textContent = 'Apagar datos del celular'; bc.classList.add('alto'); }
+    else { bc.textContent = 'Usar datos del celular'; bc.classList.remove('alto'); }
+    $('reloj').textContent = est.fase === 'conectado' ? duracion(est.desde) : '';
+    if (vista === 'panel') pintarRedes(est.redes);
+
+    const pf = $('p-fase'); pf.textContent = nombre; pf.className = 'estado-grande ' + (clase === 'est' ? 'est' : clase);
+    $('p-mensaje').textContent = est.fase === 'conectado' && est.desde ? 'Desde las ' + hora(est.desde) + ' · ' + duracion(est.desde)
+      : est.fase === 'detenido' ? (est.modo === 'monitor' ? 'Registrando el tráfico de la red actual.' : (est.ajustes.monitoreo ? 'Iniciando el monitoreo…' : 'El monitoreo de red está apagado.'))
+      : est.mensaje;
+    $('p-red').textContent = est.red || '—';
+    const ce = $('p-cel-estado'); ce.textContent = est.fase === 'conectado' ? 'en uso' : est.quiere ? 'conectando' : 'apagados';
+    ce.className = est.fase === 'conectado' ? 'ok-t' : est.quiere ? 'medio-t' : 'tenue';
+    $('p-cs').textContent = bytes((est.celSesion.u || 0) + (est.celSesion.d || 0));
+    $('p-hc').textContent = bytes(((est.hoyCel || {}).u || 0) + ((est.hoyCel || {}).d || 0));
+    $('p-vd').textContent = bits(est.velocidad.d);
+    $('p-vu').textContent = bits(est.velocidad.u);
+    $('p-nc').textContent = est.conexiones;
+    $('p-ht').textContent = bytes(est.hoy.u + est.hoy.d);
+
+    const c = est.celular || {};
+    const filas = [];
+    if (c.modelo) {
+      filas.push(['Equipo', [c.marca, c.modelo].filter(Boolean).join(' ')]);
+      if (c.android) filas.push(['Android', c.android]);
+      filas.push(['Operador', c.operador || '—']);
+      filas.push(['Red', c.red || '—']);
+      if (c.bateria != null) filas.push(['Batería', c.bateria + ' %' + (c.cargando ? ' · cargando' : '')]);
+      if (c.temperatura != null) filas.push(['Temperatura', nf1.format(c.temperatura) + ' °C']);
+      const sn = c.senal;
+      if (sn && sn.rsrp != null) {
+        const cal = ['sin señal', 'débil', 'regular', 'buena', 'excelente'][sn.nivel] || '';
+        filas.push(['Señal ' + sn.tipo, h('span', { class: sn.nivel >= 3 ? 'ok-t' : sn.nivel === 2 ? 'medio-t' : 'mal-t' }, sn.rsrp + ' dBm' + (sn.sinr != null ? ' · SINR ' + sn.sinr + ' dB' : '') + (cal ? ' · ' + cal : ''))]);
+      }
+      if (c.wifi) filas.push(['Wi-Fi del celular', 'conectado: el PC sale por ese Wi-Fi, no por el plan']);
+    } else filas.push(['Equipo', 'Sin celular conectado']);
+    const usbPc = (est.redes || []).some((r) => r.tipo === 'USB' && (r.puerta || []).length);
+    const anclaje = c.anclaje || (c.modelo && usbPc ? 'Anclaje USB' : '');
+    if (anclaje) filas.push(['Atención', h('span', { class: 'mal-t' }, 'El ' + anclaje + ' del celular está encendido. Apágalo: el operador lo cuenta como compartir datos y TetherLibre no lo necesita.')]);
+    $('p-celular').replaceChildren(...filas.map(([a, b]) => h('div', { class: 'dato' }, h('span', null, a), h('span', null, b))));
+
+    const s = est.seguridad || {};
+    const dnsN = { cloudflare: 'Cloudflare', google: 'Google', quad9: 'Quad9' }[est.ajustes.dns] || est.ajustes.dns;
+    const seg = [
+      ['Panel local', s.bloqueada ? h('span', { class: 'mal-t' }, 'cerrado 2 min por intentos') : h('span', { class: 'ok-t' }, s.api)],
+      ['Canal USB', h('span', { class: 'ok-t' }, s.canal)],
+      ['Carpeta', h('span', { class: s.carpeta === 'blindada' ? 'ok-t' : 'mal-t' }, s.carpeta)],
+      ['Integridad', h('span', { class: s.integridad === 'verificada' ? 'ok-t' : s.integridad === 'sin revisar' ? 'tenue' : 'mal-t' }, s.integridad)],
+      ['DNS por el celular', 'cifrado · ' + dnsN],
+      ['Modo discreto', est.ajustes.discreto ? 'activo' : 'apagado'],
+      ['Intentos rechazados', h('span', { class: s.rechazos ? 'medio-t num' : 'num' }, String(s.rechazos))]
+    ];
+    $('p-seguridad').replaceChildren(...seg.map(([a, b]) => h('div', { class: 'dato' }, h('span', null, a), h('span', null, b))));
+
+    dibujar(est.serieD || [], est.serieU || []);
+    pintarAjustes();
+  }
+
+  $('btn-conectar').addEventListener('click', async () => {
+    try { await api(est && est.quiere ? 'desconectar' : 'conectar', {}); await refrescarEstado(); }
+    catch (e) { aviso('No se pudo cambiar la conexión: ' + e.message); }
+  });
+
+  // ---------- Gráfica de velocidad ----------
+  function dibujar(d, u) {
+    const cv = $('grafica'); if (!cv || cv.offsetParent === null) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, alto = cv.clientHeight;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(alto * dpr);
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, alto);
+    const css = getComputedStyle(document.documentElement);
+    const n = 120, max = Math.max(1, ...d, ...u) * 1.15;
+    g.strokeStyle = css.getPropertyValue('--linea').trim(); g.lineWidth = 1;
+    for (let i = 1; i < 4; i++) { const y = Math.round((alto * i) / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    const linea = (serie, color, relleno) => {
+      if (!serie.length) return;
+      const x = (i) => w - ((serie.length - 1 - i) * w) / (n - 1);
+      const y = (v) => alto - 4 - (v / max) * (alto - 10);
+      g.beginPath(); serie.forEach((v, i) => (i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))));
+      if (relleno) { g.lineTo(x(serie.length - 1), alto); g.lineTo(x(0), alto); g.closePath(); g.globalAlpha = 0.10; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
+        g.beginPath(); serie.forEach((v, i) => (i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)))); }
+      g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
+    };
+    linea(d, css.getPropertyValue('--acento').trim(), true);
+    linea(u, css.getPropertyValue('--estructura').trim(), false);
+    g.fillStyle = css.getPropertyValue('--tx3').trim(); g.font = '10.5px ' + css.getPropertyValue('--mono');
+    g.fillText(bits(max / 1.15), 6, 13);
+  }
+
+  // ---------- Periodos e historial: cada sección puede mirar hoy, ayer, 7 o 30 días, todo o un día guardado ----------
+  const PERIODOS = [['hoy', 'Hoy'], ['ayer', 'Ayer'], ['7d', '7 días'], ['30d', '30 días'], ['todo', 'Todo']];
+  let diasHist = [], cargandoHist = 0, ultHist = 0, cargaVista = 0;
+  const selectores = [];
+  const diaHoy = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const esFecha = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  function fechaDia(f) {
+    try { return new Date(f + 'T12:00:00').toLocaleDateString('es-CO', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace(/\./g, '').replace(',', ''); } catch (e) { return f; }
+  }
+  function textoPeriodo(v) {
+    const t = { hoy: 'hoy', ayer: 'ayer', sesion: 'en esta sesión', '7d': 'en los últimos 7 días', '30d': 'en los últimos 30 días', todo: 'en todo el historial' };
+    if (t[v]) return t[v];
+    return v === diaHoy() ? 'hoy' : 'el ' + fechaDia(v);
+  }
+  const incluyeHoy = (v) => ['hoy', 'sesion', '7d', '30d', 'todo'].includes(v) || v === diaHoy();
+  const leyendo = (n) => 'Leyendo ' + n + (n === 1 ? ' día guardado…' : ' días guardados…');
+  function selectorPeriodo(id, conSesion, alCambiar) {
+    const cont = $(id);
+    let valor = 'hoy', firma = '';
+    const botones = (conSesion ? [['sesion', 'Sesión']] : []).concat(PERIODOS).map(([v, t]) => h('button', { type: 'button', 'data-v': v }, t));
+    const seg = h('div', { class: 'seg' }, ...botones);
+    const sel = h('select', { class: 'dia-sel', 'aria-label': 'Ver un día guardado' });
+    function llenarDias() {
+      if (document.activeElement === sel) return;
+      const lista = diasHist.filter((d) => d.fecha !== diaHoy());
+      const f = lista.map((d) => d.fecha + d.u + d.d).join(',') + '|' + valor;
+      if (f === firma) return;
+      firma = f;
+      sel.replaceChildren(h('option', { value: '' }, lista.length ? 'Otro día…' : 'Sin días anteriores'),
+        ...lista.map((d) => h('option', { value: d.fecha }, fechaDia(d.fecha) + ' · ' + bytes(d.u + d.d))));
+      sel.value = esFecha(valor) && lista.some((d) => d.fecha === valor) ? valor : '';
+      sel.classList.toggle('activo', esFecha(valor));
+    }
+    function poner(v, avisar) {
+      valor = v; firma = '';
+      botones.forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === valor ? 'true' : 'false'));
+      llenarDias();
+      if (avisar !== false) alCambiar(v);
+    }
+    seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) poner(b.dataset.v); });
+    sel.addEventListener('change', () => { const v = sel.value; if (v) { sel.blur(); poner(v); } });
+    cont.replaceChildren(seg, sel);
+    poner('hoy', false);
+    const s = { valor: () => valor, poner, llenarDias, cont };
+    selectores.push(s);
+    return s;
+  }
+  async function cargarHistorial(forzar) {
+    if (!forzar && Date.now() - ultHist < (cargandoHist ? 3000 : 30000)) return;
+    ultHist = Date.now();
+    try {
+      const r = await api('historial');
+      diasHist = r.dias || []; cargandoHist = r.cargando || 0;
+      selectores.forEach((x) => x.llenarDias());
+      if (vista === 'panel') pintarHist();
+    } catch (e) { /* la caída general la avisa refrescarEstado */ }
+  }
+  function pintarHist() {
+    const dias = diasHist.slice(0, 30).reverse(), cont = $('p-hist');
+    const elegido = topPeriodo.valor() === 'hoy' ? diaHoy() : topPeriodo.valor();
+    if (!dias.length) {
+      cont.replaceChildren(h('div', { class: 'tenue' }, cargandoHist ? leyendo(cargandoHist) : 'Todavía no hay días guardados.'));
+      $('p-hist-fechas').replaceChildren(); $('p-hist-resumen').textContent = ''; return;
+    }
+    const max = Math.max(1, ...dias.map((d) => d.u + d.d));
+    cont.replaceChildren(...dias.map((d) => {
+      const tot = d.u + d.d, cel = Math.min(tot, d.cu + d.cd), nombre = d.fecha === diaHoy() ? 'hoy' : fechaDia(d.fecha);
+      const txt = nombre + ': ' + bytes(tot) + (cel ? ', ' + bytes(cel) + ' por el celular' : '') + (d.top && d.top[0] ? '. La que más consumió: ' + d.top[0].app + ' (' + bytes(d.top[0].b) + ')' : '');
+      const resto = h('i', { class: 'resto' }), c = h('i', { class: 'cel' });
+      resto.style.height = (((tot - cel) / max) * 100).toFixed(2) + '%'; c.style.height = ((cel / max) * 100).toFixed(2) + '%';
+      return h('button', { type: 'button', title: txt, 'aria-label': txt, 'aria-pressed': d.fecha === elegido ? 'true' : 'false',
+        on: { click: () => topPeriodo.poner(d.fecha === diaHoy() ? 'hoy' : d.fecha) } }, resto, c);
+    }));
+    const etq = (d) => (d.fecha === diaHoy() ? 'hoy' : fechaDia(d.fecha));
+    $('p-hist-fechas').replaceChildren(h('span', null, etq(dias[0])), h('span', null, dias.length > 2 ? etq(dias[Math.floor(dias.length / 2)]) : ''), h('span', null, dias.length > 1 ? etq(dias[dias.length - 1]) : ''));
+    const t = dias.reduce((a, d) => a + d.u + d.d, 0), c = dias.reduce((a, d) => a + d.cu + d.cd, 0);
+    $('p-hist-resumen').textContent = dias.length + (dias.length === 1 ? ' día: ' : ' días: ') + bytes(t) + ' · promedio ' + bytes(t / dias.length) + ' por día' +
+      (c ? ' · por el celular ' + bytes(c) : '') + (cargandoHist ? ' · ' + leyendo(cargandoHist).toLowerCase() : '');
+  }
+
+  // ---------- Aplicaciones ----------
+  const appsPeriodo = selectorPeriodo('apps-periodo', true, () => refrescarVista(true));
+  $('apps-buscar').addEventListener('input', () => pintarApps());
+  let apps = [];
+  function pintarApps() {
+    const q = $('apps-buscar').value.trim().toLowerCase();
+    const lista = apps.filter((a) => !q || a.app.toLowerCase().includes(q) || (a.ruta || '').toLowerCase().includes(q));
+    const max = Math.max(1, ...lista.map((a) => a.u + a.d));
+    $('apps-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' aplicaciones';
+    const filas = lista.map((a) => {
+      const total = a.u + a.d;
+      const barra = h('div', { class: 'barra' }, h('i')); barra.firstChild.style.width = ((total / max) * 100).toFixed(1) + '%';
+      const bloqueable = /\.exe$/i.test(a.app);
+      return h('tr', null,
+        h('td', null, a.app, a.bloqueada ? [' ', h('span', { class: 'etq mal' }, 'bloqueada')] : null, a.ruta && a.ruta !== a.app ? h('span', { class: 'ruta' }, a.ruta) : null),
+        h('td', { class: 'num', 'data-v': a.activas || 0 }, a.activas || ''),
+        h('td', { class: 'num', 'data-v': a.d }, bytes(a.d)), h('td', { class: 'num', 'data-v': a.u }, bytes(a.u)), h('td', { class: 'num', 'data-v': total }, bytes(total)),
+        h('td', { 'data-v': total }, barra),
+        h('td', { class: 'num' }, bloqueable ? h('button', { class: 'btn mini ' + (a.bloqueada ? '' : 'peligro'), title: 'Solo con los datos del celular', on: { click: () => bloquear(a.app, !a.bloqueada) } }, a.bloqueada ? 'Desbloquear' : 'Bloquear') : null));
+    });
+    llenar('apps-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, cargaVista ? leyendo(cargaVista) : 'No hay tráfico registrado ' + textoPeriodo(appsPeriodo.valor()) + '.'))]));
+  }
+  async function bloquear(app, si) {
+    try { await api('bloquear', { app, bloquear: si }); refrescarVista(true); refrescarEstado(); }
+    catch (e) { aviso('No se pudo cambiar el bloqueo: ' + e.message); }
+  }
+
+  // ---------- Top del panel ----------
+  const topPeriodo = selectorPeriodo('p-top-periodo', false, () => { refrescarVista(true); pintarHist(); });
+  function pintarTop(lista, cargando) {
+    $('p-top-titulo').textContent = 'Aplicaciones con más consumo ' + textoPeriodo(topPeriodo.valor());
+    const top = lista.slice(0, 6), max = Math.max(1, ...top.map((a) => a.u + a.d));
+    $('p-top').replaceChildren(...(top.length ? top.map((a) => {
+      const barra = h('div', { class: 'barra' }, h('i')); barra.firstChild.style.width = (((a.u + a.d) / max) * 100).toFixed(1) + '%';
+      return h('div', { class: 'top-app' }, h('div', { class: 'fila' }, h('span', null, a.app), h('span', { class: 'num' }, bytes(a.u + a.d))), barra);
+    }) : [h('div', { class: 'tenue' }, cargando ? leyendo(cargando) : 'Sin tráfico registrado ' + textoPeriodo(topPeriodo.valor()) + '.')]));
+  }
+
+  // ---------- Conexiones ----------
+  $('con-buscar').addEventListener('input', () => pintarCon());
+  let cons = [];
+  function pintarCon() {
+    const q = $('con-buscar').value.trim().toLowerCase();
+    const lista = cons.filter((c) => !q || [c.app, c.host, c.ip, c.puerto, c.proto, nomProto(c.proto)].some((x) => String(x || '').toLowerCase().includes(q)))
+      .sort((a, b) => (b.u + b.d) - (a.u + a.d));
+    $('con-cuenta').textContent = lista.length + ' conexiones abiertas';
+    const filas = lista.slice(0, 400).map((c) => h('tr', null,
+      h('td', null, c.app), h('td', null, c.host !== c.ip ? c.host : h('span', { class: 'tenue' }, 'sin nombre')),
+      h('td', { class: 'mono' }, c.ip + ':' + c.puerto), h('td', null, h('span', { class: 'etq ' + (c.red === 'udp' ? 'est' : '') }, String(c.red).toUpperCase())),
+      h('td', { 'data-v': c.proto || '' }, nomProto(c.proto), c.cliente ? h('span', { class: 'ruta' }, c.cliente) : null),
+      h('td', { class: 'num', 'data-v': c.d }, bytes(c.d)), h('td', { class: 'num', 'data-v': c.u }, bytes(c.u)), h('td', { class: 'num', 'data-v': c.inicio ? Date.now() - Date.parse(c.inicio) : null }, corto(c.inicio)),
+      h('td', { class: 'num' }, h('button', { class: 'btn mini peligro', title: 'Cortar esta conexión', on: { click: () => cerrar(c.id) } }, 'Cortar'))));
+    llenar('con-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 9 }, 'No hay conexiones abiertas.'))]));
+  }
+  async function cerrar(id) { try { await api('cerrar', { id }); refrescarVista(true); } catch (e) { aviso('No se pudo cortar la conexión: ' + e.message); } }
+
+  // ---------- Servidores ----------
+  const srvPeriodo = selectorPeriodo('srv-periodo', false, () => refrescarVista(true));
+  $('srv-buscar').addEventListener('input', () => pintarSrv());
+  let srvs = [];
+  function pintarSrv() {
+    const q = $('srv-buscar').value.trim().toLowerCase();
+    const lista = srvs.filter((s) => !q || [s.host, ...(s.ips || []), ...(s.apps || [])].some((x) => String(x || '').toLowerCase().includes(q)));
+    $('srv-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' servidores';
+    const filas = lista.map((s) => h('tr', null,
+      h('td', null, s.host), h('td', { class: 'mono' }, (s.ips || []).join(', ')), h('td', null, (s.apps || []).join(', ')),
+      h('td', { class: 'num', 'data-v': s.d }, bytes(s.d)), h('td', { class: 'num', 'data-v': s.u }, bytes(s.u)), h('td', { class: 'num', 'data-v': s.t ? Date.parse(s.t) : null }, fechaCorta(s.t))));
+    llenar('srv-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 6 }, cargaVista ? leyendo(cargaVista) : 'No hay servidores registrados ' + textoPeriodo(srvPeriodo.valor()) + '.'))]));
+  }
+
+  // ---------- Análisis (lo útil de Wireshark) ----------
+  const NOMBRE_PROTO = { tls: 'TLS · HTTPS', quic: 'QUIC · HTTP/3', http: 'HTTP', dns: 'DNS', stun: 'STUN · llamadas y juegos', dtls: 'DTLS', ssh: 'SSH', rdp: 'Escritorio remoto',
+    bittorrent: 'BitTorrent', ntp: 'NTP · hora', mdns: 'mDNS', ssdp: 'SSDP', dhcp: 'DHCP', dot: 'DNS sobre TLS', imaps: 'IMAP seguro', smtp: 'SMTP', tcp: 'TCP sin identificar', udp: 'UDP sin identificar' };
+  function nomProto(p) { return NOMBRE_PROTO[p] || String(p || '').toUpperCase(); }
+  let anSub = 'grafica', anDatos = null, modoGraf = 'vivo';
+  segmentado('an-sub', (v) => {
+    anSub = v; anDatos = null;
+    document.querySelectorAll('.an-panel').forEach((x) => { x.hidden = x.dataset.sub !== v; });
+    $('an-buscar').hidden = v === 'grafica' || v === 'captura'; $('an-cuenta').textContent = '';
+    $('an-periodo').hidden = v === 'dns' || v === 'captura';
+    pintarModo(); refrescarVista(true);
+  });
+  const anPeriodo = selectorPeriodo('an-periodo', false, () => {
+    if (anSub === 'grafica' && modoGraf === 'vivo') modoGraf = 'periodo';
+    anDatos = null; pintarModo(); refrescarVista(true);
+  });
+  segmentado('an-modo', (v) => { modoGraf = v; anDatos = null; pintarModo(); refrescarVista(true); });
+  function pintarModo() {
+    document.querySelectorAll('#an-modo button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === modoGraf ? 'true' : 'false'));
+    $('an-periodo').classList.toggle('inactivo', anSub === 'grafica' && modoGraf === 'vivo');
+  }
+  $('an-buscar').addEventListener('input', () => pintarAn());
+  const coincide = (campos) => { const q = $('an-buscar').value.trim().toLowerCase(); return !q || campos.some((x) => String(x == null ? '' : x).toLowerCase().includes(q)); };
+  async function cargarAn() {
+    const sub = anSub;
+    const r = encodeURIComponent(anPeriodo.valor());
+    const d = sub === 'dns' ? await api('dns') : sub === 'captura' ? await api('captura')
+      : sub === 'grafica' ? await api('analisis?vista=grafica&rango=' + (modoGraf === 'vivo' ? 'vivo' : r))
+      : await api('analisis?vista=' + sub + '&rango=' + r);
+    if (sub === anSub) { anDatos = d; cargaVista = (d && d.cargando) || 0; pintarAn(); }
+  }
+  const tdb = (n) => h('td', { class: 'num', 'data-v': n || 0 }, bytes(n || 0));
+  const hoyIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const tdf = (t) => h('td', { class: 'num', 'data-v': t ? Date.parse(t) : null }, t && String(t).slice(0, 10) === hoyIso() ? String(t).slice(11, 16) : fechaCorta(t));
+  const vacioFila = (n, txt) => [h('tr', null, h('td', { class: 'vacio', colSpan: n }, txt))];
+  function pintarAn() {
+    const d = anDatos; if (!d) return;
+    if (anSub === 'grafica') return graficaApps(d);
+    const L = Array.isArray(d) ? d : d.lista || [], per = textoPeriodo(anPeriodo.valor());
+    const sinNada = (txt) => (cargaVista ? leyendo(cargaVista) : txt + ' ' + per + '.');
+    if (anSub === 'protocolos') {
+      const lista = L.filter((x) => coincide([x.proto, nomProto(x.proto)]));
+      const max = Math.max(1, ...lista.map((x) => x.u + x.d));
+      $('an-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' protocolos';
+      llenar('an-protos', ...(lista.length ? lista.map((x) => {
+        const barra = h('div', { class: 'barra' }, h('i')); barra.firstChild.style.width = (((x.u + x.d) / max) * 100).toFixed(1) + '%';
+        return h('tr', null, h('td', null, nomProto(x.proto), h('span', { class: 'ruta' }, x.proto)), h('td', { class: 'num', 'data-v': x.n }, String(x.n)),
+          h('td', { class: 'num', 'data-v': x.activas }, x.activas ? String(x.activas) : ''), tdb(x.d), tdb(x.u), tdb(x.u + x.d), h('td', { 'data-v': x.u + x.d }, barra));
+      }) : vacioFila(7, sinNada('No hay tráfico registrado'))));
+    } else if (anSub === 'conversaciones') {
+      const lista = L.filter((x) => coincide([x.proto, nomProto(x.proto), x.ip, x.puerto, x.host, ...(x.apps || [])]));
+      $('an-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' conversaciones';
+      llenar('an-conv', ...(lista.length ? lista.slice(0, 600).map((x) => h('tr', null,
+        h('td', null, nomProto(x.proto)), h('td', { class: 'mono' + (x.ip.includes(':') ? ' v6' : '') }, (x.ip.includes(':') ? '[' + x.ip + ']' : x.ip) + (x.puerto ? ':' + x.puerto : '')), h('td', null, x.host && x.host !== x.ip ? x.host : h('span', { class: 'tenue' }, 'sin nombre')),
+        h('td', null, (x.apps || []).join(', ')), h('td', { class: 'num', 'data-v': x.n }, String(x.n)), tdb(x.d), tdb(x.u), tdb(x.u + x.d), tdf(x.desde), tdf(x.hasta)))
+        : vacioFila(10, sinNada('No hay conversaciones registradas'))));
+    } else if (anSub === 'extremos') {
+      const lista = L.filter((x) => coincide([x.ip, ...(x.hosts || []), ...(x.apps || []), ...(x.protos || [])]));
+      $('an-cuenta').textContent = cargaVista ? leyendo(cargaVista) : lista.length + ' extremos';
+      llenar('an-ext', ...(lista.length ? lista.slice(0, 600).map((x) => h('tr', null,
+        h('td', { class: 'mono' + (x.ip.includes(':') ? ' v6' : '') }, x.ip), h('td', null, (x.hosts || []).join(', ') || h('span', { class: 'tenue' }, 'sin nombre')), h('td', null, (x.apps || []).join(', ')),
+        h('td', { class: 'mono' }, (x.puertos || []).join(', ')), h('td', null, (x.protos || []).map(nomProto).join(', ')),
+        h('td', { class: 'num', 'data-v': x.n }, String(x.n)), tdb(x.d), tdb(x.u), tdb(x.u + x.d), tdf(x.hasta)))
+        : vacioFila(10, sinNada('No hay extremos registrados'))));
+    } else if (anSub === 'dns') {
+      $('an-dns-sw').setAttribute('aria-checked', d.activo ? 'true' : 'false');
+      const ESTADO = { 0: ['ok', 'ok'], 9003: ['no existe', 'mal'], 9501: ['sin registros', ''], 1460: ['tiempo agotado', 'mal'], 1223: ['cancelada', ''] };
+      const lista = (d.lista || []).filter((x) => coincide([x.app, x.nombre, x.tipo, ...(x.ips || [])]));
+      $('an-cuenta').textContent = lista.length + ' consultas';
+      llenar('an-dns', ...(lista.length ? lista.slice(0, 800).map((x) => {
+        const e = ESTADO[x.estado] || ['error ' + x.estado, 'mal'];
+        const ips = x.ips || [];
+        return h('tr', null, h('td', { class: 'num', 'data-v': Date.parse(x.t) }, hora(x.t)), h('td', null, x.app), h('td', { class: 'mono' }, x.nombre), h('td', null, x.tipo),
+          h('td', { class: 'mono' }, ips.slice(0, 3).join(', ') + (ips.length > 3 ? ' +' + (ips.length - 3) : '')), h('td', null, h('span', { class: 'etq ' + e[1] }, e[0])));
+      }) : vacioFila(6, d.error ? 'No se pudo leer el registro DNS de Windows: ' + d.error : d.activo ? 'Esperando consultas…' : 'Enciende el registro para ver las consultas DNS.')));
+    } else if (anSub === 'captura') {
+      const grab = d.estado === 'grabando', guard = d.estado === 'guardando';
+      $('cap-estado').textContent = grab ? 'Grabando desde ' + hora(d.desde) + ' · ' + bytes(d.bytes) : guard ? 'Guardando el archivo…' : d.error ? d.error : 'Sin captura';
+      $('cap-estado').className = grab ? 'ok-t' : d.error ? 'mal-t' : '';
+      $('cap-iniciar').disabled = grab || guard; $('cap-detener').disabled = !grab;
+      llenar('cap-lista', ...((d.archivos || []).length ? d.archivos.map((f) => h('tr', null, h('td', { class: 'mono' }, f.nombre), tdb(f.bytes), tdf(f.t)))
+        : vacioFila(3, 'Todavía no hay capturas guardadas.')));
+    }
+  }
+  $('an-dns-sw').addEventListener('click', async () => {
+    const activo = $('an-dns-sw').getAttribute('aria-checked') !== 'true';
+    try { await api('dns', { activo }); refrescarVista(true); } catch (e) { aviso(e.message); }
+  });
+  const accionCaptura = async (accion) => { try { await api('captura', { accion }); refrescarVista(true); } catch (e) { aviso(e.message); } };
+  $('cap-iniciar').addEventListener('click', () => accionCaptura('iniciar'));
+  $('cap-detener').addEventListener('click', () => accionCaptura('detener'));
+  $('cap-carpeta').addEventListener('click', () => accionCaptura('carpeta'));
+  // Gráfica de tráfico por aplicación: el usuario elige qué series ver (se recuerda) y si mira total, descarga o subida.
+  const TODO = 'Todo el tráfico';
+  let selGraf = null, medidaGraf = 't';
+  try { const g = JSON.parse(localStorage.getItem('tl-grafica') || 'null'); if (g && Array.isArray(g.apps)) selGraf = new Set(g.apps); if (g && ['t', 'd', 'u'].includes(g.medida)) medidaGraf = g.medida; } catch (e) { /* sin preferencia */ }
+  document.querySelectorAll('#an-medida button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.v === medidaGraf ? 'true' : 'false'));
+  function guardarGraf() { try { localStorage.setItem('tl-grafica', JSON.stringify({ apps: selGraf ? [...selGraf] : null, medida: medidaGraf })); } catch (e) { /* nada */ } }
+  segmentado('an-medida', (v) => { medidaGraf = v; guardarGraf(); if (anDatos) graficaApps(anDatos); });
+  const PALETA = ['--acento', '--estructura', '--pirita', '--mal', '--acento2', '--tx2'];
+  const EXTRA = ['#c792ea', '#5ec8f0', '#f0a35e', '#e6d36f', '#9be07a', '#f07aa8', '#7a9bf0', '#b0b0b0'];
+  const colorDe = new Map();
+  function color(app, css) {
+    if (!colorDe.has(app)) { const k = colorDe.size; colorDe.set(app, k < PALETA.length ? css.getPropertyValue(PALETA[k]).trim() : EXTRA[(k - PALETA.length) % EXTRA.length]); }
+    return colorDe.get(app);
+  }
+  function seriesGraf(d) {
+    const apps = d.apps || [];
+    const serie = (a) => (medidaGraf === 'd' ? a.sd : medidaGraf === 'u' ? a.su : a.sd.map((v, i) => v + a.su[i]));
+    const total = (a) => (medidaGraf === 'd' ? a.d : medidaGraf === 'u' ? a.u : a.d + a.u);
+    const n = apps.length ? apps[0].sd.length : 0;
+    const suma = Array.from({ length: n }, (_, i) => apps.reduce((t, a) => t + (medidaGraf !== 'u' ? a.sd[i] : 0) + (medidaGraf !== 'd' ? a.su[i] : 0), 0));
+    return [{ app: TODO, serie: suma, total: apps.reduce((t, a) => t + total(a), 0) }, ...apps.map((a) => ({ app: a.app, serie: serie(a), total: total(a) }))];
+  }
+  function elegidas(series) {
+    if (selGraf) return series.filter((s) => selGraf.has(s.app));
+    return series.filter((s) => s.app !== TODO).slice(0, 6);
+  }
+  function graficaApps(d) {
+    const cv = $('an-canvas'); if (!cv || cv.offsetParent === null) return;
+    const css = getComputedStyle(document.documentElement);
+    const hist = d.modo === 'hora' || d.modo === 'dia', etqs = d.t || [];
+    $('an-graf-titulo').textContent = !hist ? 'Tráfico por aplicación · últimos 5 minutos'
+      : d.modo === 'hora' ? 'Tráfico por hora · ' + (d.fecha === diaHoy() ? 'hoy' : fechaDia(d.fecha)) : 'Tráfico por día · ' + textoPeriodo(anPeriodo.valor()).replace(/^en /, '');
+    const nota = !hist ? '' : d.cargando ? leyendo(d.cargando)
+      : d.sinDetalle ? 'Este día se guardó antes de que TetherLibre registrara el tráfico por hora. Su total está en Aplicaciones y Servidores.'
+      : d.parcial ? 'Las horas anteriores a la instalación de esta versión no tienen detalle; el total del día está en Aplicaciones.' : '';
+    $('an-graf-nota').textContent = nota; $('an-graf-nota').hidden = !nota;
+    const todas = seriesGraf(d), vis = elegidas(todas);
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, alto = cv.clientHeight;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(alto * dpr);
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, alto);
+    const n = hist ? Math.max(2, etqs.length) : 300, max = Math.max(1, ...vis.flatMap((s) => s.serie)) * 1.15, pie = hist ? 16 : 0;
+    g.strokeStyle = css.getPropertyValue('--linea').trim(); g.lineWidth = 1;
+    for (let i = 1; i < 4; i++) { const y = Math.round(((alto - pie) * i) / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    const margen = hist ? 8 : 0;
+    const xh = (i) => margen + (i * (w - 2 * margen)) / (n - 1);
+    vis.forEach((s) => {
+      const v = s.serie; if (!v.length) return;
+      const x = hist ? xh : (i) => w - ((v.length - 1 - i) * w) / (n - 1), y = (q) => alto - pie - 4 - (q / max) * (alto - pie - 10);
+      g.beginPath(); v.forEach((q, i) => (i ? g.lineTo(x(i), y(q)) : g.moveTo(x(i), y(q))));
+      g.strokeStyle = color(s.app, css); g.lineWidth = s.app === TODO ? 2 : 1.5; g.stroke();
+      if (hist) { g.fillStyle = g.strokeStyle; v.forEach((q, i) => { g.beginPath(); g.arc(x(i), y(q), 2.2, 0, Math.PI * 2); g.fill(); }); }
+    });
+    g.fillStyle = css.getPropertyValue('--tx3').trim(); g.font = '10.5px ' + css.getPropertyValue('--mono');
+    g.fillText(hist ? bytes(max / 1.15) : bits(max / 1.15), 6, 13);
+    if (hist && etqs.length) {
+      const nombre = (t) => (d.modo === 'hora' ? t : t === diaHoy() ? 'hoy' : fechaDia(t));
+      const marcas = etqs.length <= 8 ? etqs.map((_, i) => i) : [0, Math.round((etqs.length - 1) / 4), Math.round((etqs.length - 1) / 2), Math.round((3 * (etqs.length - 1)) / 4), etqs.length - 1];
+      marcas.forEach((i) => {
+        g.textAlign = i === 0 ? 'left' : i === etqs.length - 1 ? 'right' : 'center';
+        g.fillText(nombre(etqs[i]), etqs.length === 1 ? margen : xh(i), alto - 3);
+      });
+      g.textAlign = 'left';
+    }
+    // Leyenda: clic en un nombre lo quita de la gráfica.
+    $('an-leyenda').replaceChildren(...(vis.length ? vis.map((s) => {
+      const c = h('i'); c.style.background = color(s.app, css);
+      return h('button', { class: 'item', title: 'Quitar de la gráfica', on: { click: () => alternar(s.app, todas) } }, c, s.app, h('b', { class: 'num' }, bytes(s.total)));
+    }) : [h('span', { class: 'tenue' }, hist && !todas.some((s) => s.total > 0) ? (d.cargando ? leyendo(d.cargando) : 'No hay tráfico registrado en este periodo.') : 'Elige abajo qué quieres ver en la gráfica.')]));
+    // Lista para elegir (se actualiza sin cerrar el desplegable).
+    const sel = new Set(vis.map((s) => s.app));
+    $('an-sel-titulo').textContent = 'Elegir qué se ve en la gráfica (' + vis.length + ' de ' + todas.length + ')';
+    const lista = $('an-sel-lista'), act = document.activeElement;
+    const enfocada = act && lista.contains(act) ? act.dataset.app : null;
+    let volver = null;
+    lista.replaceChildren(...todas.map((s) => {
+      const c = h('i'); c.style.background = sel.has(s.app) ? color(s.app, css) : 'transparent';
+      const caja = h('input', { type: 'checkbox', checked: sel.has(s.app), on: { change: () => alternar(s.app, todas) } });
+      caja.dataset.app = s.app;
+      if (s.app === enfocada) volver = caja;
+      return h('label', { class: 'opcion' + (s.app === TODO ? ' fuerte' : '') }, caja, c, h('span', null, s.app), h('b', { class: 'num' }, bytes(s.total)));
+    }));
+    if (volver) volver.focus({ preventScroll: true });
+    cv.setAttribute('aria-label', 'Gráfica de tráfico: ' + (vis.length ? vis.map((s) => s.app + ' ' + bytes(s.total)).join(', ') : 'nada elegido'));
+  }
+  function alternar(app, todas) {
+    if (!selGraf) selGraf = new Set(elegidas(todas).map((s) => s.app));
+    if (selGraf.has(app)) selGraf.delete(app); else selGraf.add(app);
+    guardarGraf(); if (anDatos) graficaApps(anDatos);
+  }
+  $('an-sel-top').addEventListener('click', () => { selGraf = null; guardarGraf(); if (anDatos) graficaApps(anDatos); });
+  $('an-sel-todas').addEventListener('click', () => { if (anDatos) { selGraf = new Set(seriesGraf(anDatos).map((s) => s.app)); guardarGraf(); graficaApps(anDatos); } });
+  $('an-sel-ninguna').addEventListener('click', () => { selGraf = new Set(); guardarGraf(); if (anDatos) graficaApps(anDatos); });
+
+
+  // ---------- Juegos ----------
+  let juegos = null, ultimoVivo = 0;
+  const dv = (v) => (v == null ? null : String(v));
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function svg(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; }
+  // Últimos 60 s (una muestra cada 2 s): línea con el ping y puntos rojos donde no hubo respuesta.
+  function grafica(serie) {
+    if (!serie || !serie.length) return null;
+    const w = 90, alto = 24, n = 30, ok = serie.filter((v) => v >= 0), max = Math.max(1, ...ok) * 1.15;
+    const x = (i) => w - 2 - (serie.length - 1 - i) * ((w - 4) / (n - 1));
+    const y = (v) => alto - 3 - (v / max) * (alto - 7);
+    const g = svg('svg', { class: 'chispa', viewBox: `0 0 ${w} ${alto}`, width: w, height: alto, 'aria-hidden': 'true' });
+    let d = '';
+    serie.forEach((v, i) => { if (v >= 0) d += (i > 0 && serie[i - 1] >= 0 && d ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); });
+    if (d) g.append(svg('path', { d, class: 'chispa-l' }));
+    serie.forEach((v, i) => { if (v < 0) g.append(svg('circle', { cx: x(i).toFixed(1), cy: alto - 4, r: 2.2, class: 'chispa-p' })); });
+    return g;
+  }
+  // Mediana, mínimo, jitter, pérdida, picos, últimos 60 s y hora.
+  function celdasPing(r) {
+    const td = (txt, cls, v) => h('td', { class: 'num' + (cls ? ' ' + cls : ''), 'data-v': dv(v) }, txt == null ? '' : txt);
+    const serie = h('td', null, r ? grafica(r.serie) : null);
+    if (!r) return [td('—', 'tenue'), td(), td(), td(), td(), serie, td()];
+    if (r.mediana == null) {
+      if (r.estado === 'midiendo' || r.estado === 'en vivo') return [td('midiendo…', 'medio-t'), td(), td(), td(), td(), serie, td(r.t)];
+      return [td('sin respuesta', 'tenue'), td(), td(), td(r.perdida != null ? r.perdida + ' %' : '', null, r.perdida), td(), serie, td(r.t)];
+    }
+    const cls = r.mediana < 60 ? 'ok-t' : r.mediana < 120 ? 'medio-t' : 'mal-t';
+    return [td(nf1.format(r.mediana) + ' ms', cls, r.mediana), td(nf1.format(r.min), null, r.min),
+      td(nf1.format(r.jitter), r.jitter > 10 ? 'medio-t' : null, r.jitter), td(r.perdida + ' %', r.perdida ? 'medio-t' : null, r.perdida),
+      td(String(r.picos), r.picos ? 'medio-t' : null, r.picos), serie, td(r.t)];
+  }
+  function medidoEn(o) {
+    const r = o.resultado;
+    if (!r || !r.medido) return h('td', { class: 'tenue' }, r && (r.estado === 'midiendo' || r.estado === 'en vivo') ? 'buscando…' : '—');
+    const web = r.metodo === 'HTTPS';
+    const nombre = web ? 'AWS ' + r.medido.replace(/^dynamodb\./, '').replace(/\.amazonaws\.com$/, '') : r.medido;
+    return h('td', { class: 'medido' }, h('span', { class: 'mono' }, nombre),
+      h('div', { class: 'etiquetas' }, h('span', { class: 'etq' }, (web ? 'HTTPS' : 'ICMP') + ' · ' + (r.desde === 'celular' ? 'celular' : 'PC')),
+        web && o.precision === 'estimado' ? h('span', { class: 'etq pir', title: 'AWS no tiene centro de datos en esa ciudad: se mide el más cercano' }, 'estimado') : null));
+  }
+  function acciones(o) {
+    const r = o.resultado, vivo = !!(r && r.vivo && r.estado === 'en vivo');
+    return h('td', { class: 'num acciones' },
+      h('button', { class: 'btn mini', disabled: vivo, on: { click: () => medir([o.id]) } }, 'Medir'), ' ',
+      h('button', { class: 'btn mini' + (vivo ? ' activo' : ''), 'aria-pressed': vivo ? 'true' : 'false', title: 'Una muestra cada 2 s durante 10 minutos',
+        on: { click: () => enVivo(o.id, !vivo) } }, vivo ? 'Detener' : 'En vivo'));
+  }
+  async function medir(ids) { try { await api('juegos/medir', { ids }); refrescarVista(true); } catch (e) { aviso('No se pudo medir: ' + e.message); } }
+  async function enVivo(id, activo) { try { await api('juegos/vivo', { id, activo }); refrescarVista(true); } catch (e) { aviso(e.message); } }
+  function pintarControl(o) {
+    const el = $('j-control');
+    if (!o) { el.replaceChildren(); return; }
+    const r = o.resultado;
+    let txt = 'sin medir', cls = 'tenue';
+    if (r && r.mediana == null && (r.estado === 'midiendo' || r.estado === 'en vivo')) { txt = 'midiendo…'; cls = 'medio-t'; }
+    else if (r && r.mediana == null) { txt = 'sin respuesta: el ping no funciona desde ' + (r.desde === 'celular' ? 'el celular' : 'el PC'); cls = 'mal-t'; }
+    else if (r) { txt = nf1.format(r.mediana) + ' ms a ' + r.medido; cls = 'ok-t'; }
+    el.replaceChildren('Control de internet: ', h('span', { class: cls }, txt), ' ', h('button', { class: 'btn mini', on: { click: () => medir(['control']) } }, 'Medir'));
+  }
+  function pintarJuegos() {
+    const j = juegos; if (!j) return;
+    $('j-desde').textContent = 'El ping se mide desde ' + j.medidoDesde + '.';
+    const refs = j.referencias || [];
+    pintarControl(refs.find((o) => o.id === 'control'));
+    const filaRef = (o) => h('tr', null, h('td', null, o.region), h('td', null, o.ciudad), medidoEn(o), ...celdasPing(o.resultado), acciones(o));
+    llenar('j-lol', ...refs.filter((o) => o.juego === 'League of Legends').map(filaRef));
+    llenar('j-val', ...refs.filter((o) => o.juego === 'Valorant').map(filaRef));
+    const vivo = (j.enVivo || []).map((o) => h('tr', null, h('td', null, o.juego), h('td', { class: 'mono' }, o.host + ':' + o.puerto), ...celdasPing(o.resultado), acciones(o)));
+    llenar('j-vivo', ...(vivo.length ? vivo : [h('tr', null, h('td', { class: 'vacio', colSpan: 10 }, 'Abre una partida de League of Legends, Valorant, Counter-Strike 2, Dota 2, Fortnite, Rocket League, Apex Legends u Overwatch 2 y su servidor aparecerá aquí. Algunos servidores de juego no responden ping.'))]));
+    const pr = (j.propios || []).map((o) => h('tr', null, h('td', { class: 'mono' }, o.host), ...celdasPing(o.resultado), acciones(o)));
+    llenar('j-propios', ...(pr.length ? pr : [h('tr', null, h('td', { class: 'vacio', colSpan: 9 }, 'Escribe una IP o el nombre de un servidor y pulsa Medir.'))]));
+    // Mientras hay una partida abierta, su ping se vuelve a medir cada 15 s (salvo las que ya están en vivo).
+    const re = (j.enVivo || []).filter((o) => !(o.resultado && o.resultado.estado === 'en vivo'));
+    if (re.length && Date.now() - ultimoVivo > 15000) { ultimoVivo = Date.now(); medir(re.map((o) => o.id)); }
+  }
+  $('j-todo').addEventListener('click', () => { if (juegos) medir([...(juegos.referencias || []), ...(juegos.enVivo || []), ...(juegos.propios || [])].map((o) => o.id)); });
+  async function medirHost() {
+    const v = $('j-host').value.trim(); if (!v) return;
+    try { await api('juegos/medir', { host: v }); $('j-host').value = ''; refrescarVista(true); } catch (e) { aviso(e.message); }
+  }
+  $('j-medir-host').addEventListener('click', medirHost);
+  $('j-host').addEventListener('keydown', (e) => { if (e.key === 'Enter') medirHost(); });
+
+  // ---------- Exposición ----------
+  function pintarExp(x) {
+    $('x-tunel').replaceChildren(
+      h('div', { class: 'dato' }, h('span', null, 'Con los datos del celular'), x.tunel ? h('span', { class: 'ok-t' }, 'cerrada') : h('span', { class: 'tenue' }, 'sin usar ahora')),
+      h('div', { class: 'dato' }, h('span', null, 'Conexiones entrantes ahora'), h('span', { class: (x.entrantes || []).length ? 'medio-t num' : 'num' }, String((x.entrantes || []).length))),
+      h('div', { class: 'dato' }, h('span', null, 'Puertos abiertos a la red'), h('span', { class: 'num' }, String((x.abiertos || []).length))));
+    $('x-fw').replaceChildren(...((x.cortafuegos || []).length ? x.cortafuegos.map((f) => h('div', { class: 'dato' },
+      h('span', null, { Domain: 'Dominio', Private: 'Privado', Public: 'Público' }[f.perfil] || f.perfil),
+      h('span', { class: f.activo ? 'ok-t' : 'mal-t' }, f.activo ? 'activo' : 'apagado'))) : [h('div', { class: 'tenue' }, 'Sin datos del cortafuegos.')]));
+    const ent = (x.entrantes || []).map((e) => h('tr', null, h('td', { class: 'mono' }, e.desde), h('td', { class: 'num' }, e.puerto), h('td', null, e.programa)));
+    llenar('x-entrantes', ...(ent.length ? ent : [h('tr', null, h('td', { class: 'vacio', colSpan: 3 }, 'Ningún equipo está conectado a tu PC.'))]));
+    const ab = (x.abiertos || []).map((a) => h('tr', null, h('td', null, h('span', { class: 'etq ' + (a.proto === 'UDP' ? 'est' : '') }, a.proto)),
+      h('td', { class: 'num' }, a.puerto), h('td', { class: 'mono' }, a.dir), h('td', null, a.programa)));
+    llenar('x-abiertos', ...(ab.length ? ab : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'No hay puertos abiertos a la red.'))]));
+  }
+
+  // ---------- Registro ----------
+  const filtroReg = segmentado('reg-filtro', () => pintarReg());
+  let eventos = [];
+  const ETQ = { seguridad: 'pir', error: 'mal', aviso: 'est', info: '' };
+  function pintarReg() {
+    const f = filtroReg();
+    const lista = eventos.filter((e) => !f || e.tipo === f);
+    $('reg-cuenta').textContent = lista.length + ' eventos';
+    $('reg-lista').replaceChildren(...(lista.length ? lista.map((e) => h('div', { class: 'ev' },
+      h('time', null, hora(e.t)), h('span', null, h('span', { class: 'etq ' + (ETQ[e.tipo] || '') }, e.tipo)), h('span', null, e.msg)))
+      : [h('div', { class: 'ev' }, h('span'), h('span'), h('span', { class: 'tenue' }, 'Sin eventos.'))]));
+  }
+
+  // ---------- Ajustes ----------
+  function pintarAjustes() {
+    if (!est) return;
+    const sw = $('aj-discreto'); sw.setAttribute('aria-checked', est.ajustes.discreto ? 'true' : 'false');
+    $('aj-quic').setAttribute('aria-checked', est.ajustes.quicTcp !== false ? 'true' : 'false');
+    $('aj-monitoreo').setAttribute('aria-checked', est.ajustes.monitoreo ? 'true' : 'false');
+    const ini = est.inicio || {};
+    $('aj-inicio').setAttribute('aria-checked', ini.activo && ini.esta ? 'true' : 'false');
+    $('aj-inicio-nota').textContent = ini.activo && !ini.esta ? 'Está activo pero abre otra copia de TetherLibre (' + ini.ruta + '). Enciéndelo de nuevo para usar esta.'
+      : ini.activo && ini.modo === 'registro' ? 'Activo. Windows pedirá permiso de administrador al entrar, porque la carpeta del programa no está blindada.'
+      : ini.activo ? 'Activo: TetherLibre se abre junto al reloj al entrar a Windows, sin pedir permiso.' : 'Abre TetherLibre junto al reloj al entrar a Windows.';
+    document.querySelectorAll('#aj-dns input').forEach((r) => { r.checked = r.value === est.ajustes.dns; });
+    const bl = (est.ajustes.bloqueadas || []).map((n) => h('tr', null, h('td', null, n),
+      h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => bloquear(n, false) } }, 'Desbloquear'))));
+    llenar('aj-bloqueadas', ...(bl.length ? bl : [h('tr', null, h('td', { class: 'vacio', colSpan: 2 }, 'Ninguna. Puedes bloquear un programa desde Aplicaciones.'))]));
+  }
+  $('aj-discreto').addEventListener('click', async () => {
+    try { await api('ajustes', { discreto: !est.ajustes.discreto }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-quic').addEventListener('click', async () => {
+    try { await api('ajustes', { quicTcp: est.ajustes.quicTcp === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-inicio').addEventListener('click', async () => {
+    const ini = (est && est.inicio) || {};
+    try { await api('inicio', { activo: !(ini.activo && ini.esta) }); refrescarEstado(); } catch (e) { aviso(e.message); }
+  });
+  $('aj-monitoreo').addEventListener('click', async () => {
+    try { await api('ajustes', { monitoreo: !est.ajustes.monitoreo }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-dns').addEventListener('change', async (e) => {
+    try { await api('ajustes', { dns: e.target.value }); refrescarEstado(); } catch (er) { aviso('No se pudo guardar: ' + er.message); }
+  });
+  const temaSeg = $('aj-tema');
+  temaSeg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === tema ? 'true' : 'false'));
+  segmentado('aj-tema', (v) => { document.documentElement.dataset.tema = v; localStorage.setItem('tl-tema', v); avisarVentana('tema:' + v); if (est) dibujar(est.serieD || [], est.serieU || []); });
+  $('aj-columnas').addEventListener('click', restablecerCols);
+  const filaAcceso = $('aj-acceso-fila');
+  if (ventana) { filaAcceso.hidden = false; $('aj-acceso').addEventListener('click', () => avisarVentana('acceso-directo')); }
+  let confirmarBorrado = 0;
+  $('aj-borrar').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    if (Date.now() - confirmarBorrado > 4000) { confirmarBorrado = Date.now(); b.textContent = 'Confirmar'; setTimeout(() => { b.textContent = 'Borrar'; }, 4000); return; }
+    try { await api('historial/borrar', {}); b.textContent = 'Borrar'; confirmarBorrado = 0; refrescarVista(true); } catch (er) { aviso('No se pudo borrar: ' + er.message); }
+  });
+  let confirmarSalida = 0;
+  $('aj-salir').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    if (Date.now() - confirmarSalida > 4000) { confirmarSalida = Date.now(); b.textContent = 'Confirmar'; setTimeout(() => { b.textContent = 'Cerrar'; }, 4000); return; }
+    try { await api('salir', {}); } catch (er) { }
+    clearInterval(reloj);
+    if (ventana) { avisarVentana('cerrar-app'); return; }
+    document.body.replaceChildren(h('div', { class: 'sin-sesion' }, h('div', null, h('h1', null, 'TetherLibre se cerró'), h('p', { class: 'sub' }, 'Puedes cerrar esta ventana.'))));
+    clearInterval(reloj);
+  });
+
+  // ---------- Ciclo de actualización ----------
+  const CADENCIA = { panel: 3000, apps: 2000, conexiones: 1500, servidores: 5000, analisis: 2000, juegos: 1500, exposicion: 6000, registro: 2500, ajustes: 0 };
+  let ultimaVista = 0, ocupado = false, avisoVista = false;
+  function cadencia() {
+    const base = CADENCIA[vista];
+    const p = vista === 'panel' ? topPeriodo : vista === 'apps' ? appsPeriodo : vista === 'servidores' ? srvPeriodo
+      : vista === 'analisis' && !['dns', 'captura'].includes(anSub) && !(anSub === 'grafica' && modoGraf === 'vivo') ? anPeriodo : null;
+    if (!p) return base;
+    if (cargaVista) return 1500;
+    const v = p.valor();
+    if (v === 'hoy' || v === 'sesion') return base;
+    return incluyeHoy(v) ? 15000 : vista === 'panel' ? base : 0;
+  }
+  async function refrescarVista(forzar) {
+    if (ocupado) return;
+    const cad = cadencia();
+    if (!forzar && (!cad || Date.now() - ultimaVista < cad)) return;
+    ultimaVista = Date.now(); ocupado = true;
+    try {
+      if (vista === 'panel') { const r = await api('apps?rango=' + encodeURIComponent(topPeriodo.valor())); cargaVista = r.cargando || 0; pintarTop(r.lista || [], cargaVista); }
+      else if (vista === 'apps') { const r = await api('apps?rango=' + encodeURIComponent(appsPeriodo.valor())); apps = r.lista || []; cargaVista = r.cargando || 0; pintarApps(); }
+      else if (vista === 'conexiones') { cons = await api('conexiones'); pintarCon(); }
+      else if (vista === 'servidores') { const r = await api('servidores?rango=' + encodeURIComponent(srvPeriodo.valor())); srvs = r.lista || []; cargaVista = r.cargando || 0; pintarSrv(); }
+      else if (vista === 'analisis') await cargarAn();
+      else if (vista === 'juegos') { juegos = await api('juegos'); pintarJuegos(); }
+      else if (vista === 'exposicion') pintarExp(await api('expuesto'));
+      else if (vista === 'registro') { eventos = await api('registro'); pintarReg(); }
+      if (avisoVista) { avisoVista = false; aviso(''); }
+    } catch (e) {
+      // Si una sección no carga, se dice en vez de dejarla vacía (la caída general la avisa refrescarEstado).
+      if (!(e instanceof Error) || !['clave', 'red'].includes(e.message)) console.error(e);
+      if (e.message !== 'clave' && e.message !== 'red' && !caido) { avisoVista = true; aviso('No se pudo cargar ' + TITULOS[vista] + ': ' + (e instanceof TypeError ? 'error interno del panel (' + e.message + ')' : e.message)); }
+    }
+    finally { ocupado = false; }
+  }
+  const reloj = setInterval(() => { refrescarEstado(); refrescarVista(false); cargarHistorial(false); }, 1000);
+  window.addEventListener('resize', () => est && dibujar(est.serieD || [], est.serieU || []));
+  ir('panel');
+  refrescarEstado();
+  cargarHistorial(true);
+})();

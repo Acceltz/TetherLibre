@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TetherLibre</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<aside class="riel">
+  <div class="marca"><b>TetherLibre</b><span>datos del celular por USB</span></div>
+  <nav class="nav" aria-label="Secciones">
+    <button data-ir="panel"><i>01</i>Panel</button>
+    <button data-ir="apps"><i>02</i>Aplicaciones</button>
+    <button data-ir="conexiones"><i>03</i>Conexiones</button>
+    <button data-ir="servidores"><i>04</i>Servidores</button>
+    <button data-ir="analisis"><i>05</i>Análisis</button>
+    <button data-ir="juegos"><i>06</i>Juegos</button>
+    <button data-ir="exposicion"><i>07</i>Exposición</button>
+    <button data-ir="registro"><i>08</i>Registro</button>
+    <button data-ir="ajustes"><i>09</i>Ajustes</button>
+  </nav>
+  <div class="riel-pie">
+    <div class="estado-mini"><span class="punto" id="mini-punto"></span><span id="mini-texto">Sin conexión con el servidor</span></div>
+    <small id="mini-version"></small>
+  </div>
+</aside>
+
+<main>
+  <header class="cabecera">
+    <h1 id="titulo">Panel</h1>
+    <div class="cab-der">
+      <span class="reloj" id="reloj"></span>
+      <button class="btn cta" id="btn-conectar" disabled>Usar datos del celular</button>
+    </div>
+  </header>
+  <div class="aviso" id="aviso" role="alert" hidden><span id="aviso-texto"></span><button class="aviso-cerrar" id="aviso-cerrar" aria-label="Cerrar aviso" title="Cerrar">×</button></div>
+  <div class="actualiza" id="actualiza" role="status" hidden><span id="actualiza-texto">Hay una versión nueva del motor de TetherLibre.</span><button class="btn mini" id="actualiza-btn">Reiniciar ahora</button></div>
+
+  <section class="vista" data-vista="panel">
+    <div class="rejilla">
+      <div class="caja firma c4">
+        <h2>Estado</h2>
+        <div class="estado-grande" id="p-fase">—</div>
+        <div class="sub" id="p-mensaje"></div>
+        <div class="separa">
+          <div class="dato"><span>Red</span><span id="p-red">—</span></div>
+          <div class="dato"><span>Datos del celular</span><span id="p-cel-estado">apagados</span></div>
+          <div class="dato"><span>Celular · esta conexión</span><span class="num" id="p-cs">0</span></div>
+          <div class="dato"><span>Hoy · por el celular</span><span class="num" id="p-hc">0</span></div>
+          <div class="dato"><span>Hoy · todas las redes</span><span class="num" id="p-ht">0</span></div>
+        </div>
+      </div>
+      <div class="caja firma c8">
+        <h2>Velocidad</h2>
+        <div class="cifras">
+          <div class="cifra baja"><small>Descarga</small><b id="p-vd">0</b></div>
+          <div class="cifra sube"><small>Subida</small><b id="p-vu">0</b></div>
+          <div class="cifra"><small>Conexiones</small><b id="p-nc">0</b></div>
+        </div>
+        <canvas class="grafica" id="grafica" aria-label="Velocidad de los últimos dos minutos"></canvas>
+      </div>
+      <div class="c12">
+        <h2>Redes conectadas</h2>
+        <div class="redes" id="p-redes"></div>
+      </div>
+      <div class="caja c6">
+        <h2>Celular</h2>
+        <div id="p-celular"></div>
+      </div>
+      <div class="caja c6">
+        <h2>Protección</h2>
+        <div id="p-seguridad"></div>
+      </div>
+      <div class="caja c12">
+        <div class="graf-cab"><h2>Historial de consumo</h2><span class="tenue" id="p-hist-resumen"></span></div>
+        <div class="hist" id="p-hist" role="group" aria-label="Consumo de cada día"></div>
+        <div class="hist-fechas" id="p-hist-fechas"></div>
+        <div class="leyenda"><span class="item"><i class="hist-total"></i>Todas las redes</span><span class="item"><i class="hist-cel"></i>Por el celular</span><span class="tenue">Clic en un día para ver sus aplicaciones.</span></div>
+      </div>
+      <div class="caja c12">
+        <div class="graf-cab"><h2 id="p-top-titulo">Aplicaciones con más consumo hoy</h2><div class="periodo" id="p-top-periodo"></div></div>
+        <div id="p-top"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="vista" data-vista="apps" hidden>
+    <div class="barra-herr">
+      <div class="periodo" id="apps-periodo"></div>
+      <input class="buscar" id="apps-buscar" type="search" placeholder="Buscar aplicación" maxlength="80">
+      <span class="cuenta" id="apps-cuenta"></span>
+    </div>
+    <div class="tabla-caja"><table>
+      <thead><tr><th>Aplicación</th><th class="num">Activas</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th>Proporción</th><th></th></tr></thead>
+      <tbody id="apps-tabla"></tbody>
+    </table></div>
+  </section>
+
+  <section class="vista" data-vista="conexiones" hidden>
+    <div class="barra-herr">
+      <input class="buscar" id="con-buscar" type="search" placeholder="Filtrar por aplicación, servidor o IP" maxlength="80">
+      <span class="cuenta" id="con-cuenta"></span>
+    </div>
+    <div class="tabla-caja"><table>
+      <thead><tr><th>Aplicación</th><th>Servidor</th><th>IP · puerto</th><th>Red</th><th>Protocolo</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Tiempo</th><th></th></tr></thead>
+      <tbody id="con-tabla"></tbody>
+    </table></div>
+  </section>
+
+  <section class="vista" data-vista="servidores" hidden>
+    <div class="barra-herr">
+      <div class="periodo" id="srv-periodo"></div>
+      <input class="buscar" id="srv-buscar" type="search" placeholder="Buscar servidor, IP o aplicación" maxlength="80">
+      <span class="cuenta" id="srv-cuenta"></span>
+    </div>
+    <div class="tabla-caja"><table>
+      <thead><tr><th>Servidor</th><th>IP</th><th>Aplicaciones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Último uso</th></tr></thead>
+      <tbody id="srv-tabla"></tbody>
+    </table></div>
+  </section>
+
+  <section class="vista" data-vista="analisis" hidden>
+    <div class="barra-herr">
+      <div class="seg" id="an-sub"><button data-v="grafica" aria-pressed="true">Gráfica</button><button data-v="protocolos">Protocolos</button><button data-v="conversaciones">Conversaciones</button><button data-v="extremos">Extremos</button><button data-v="dns">Consultas DNS</button><button data-v="captura">Captura</button></div>
+      <div class="periodo" id="an-periodo"></div>
+      <input class="buscar" id="an-buscar" type="search" placeholder="Filtrar" maxlength="80" hidden>
+      <span class="cuenta" id="an-cuenta"></span>
+    </div>
+    <div class="an-panel" data-sub="grafica">
+      <div class="caja">
+        <div class="graf-cab">
+          <h2 id="an-graf-titulo">Tráfico por aplicación · últimos 5 minutos</h2>
+          <div class="seg" id="an-modo"><button data-v="vivo" aria-pressed="true">En vivo</button><button data-v="periodo">Del periodo</button></div>
+          <div class="seg" id="an-medida"><button data-v="t" aria-pressed="true">Total</button><button data-v="d">Descarga</button><button data-v="u">Subida</button></div>
+        </div>
+        <canvas class="grafica alta" id="an-canvas" role="img" aria-label="Gráfica de tráfico por aplicación"></canvas>
+        <p class="nota" id="an-graf-nota" hidden></p>
+        <div class="leyenda" id="an-leyenda"></div>
+        <details class="selector" id="an-selector">
+          <summary id="an-sel-titulo">Elegir qué se ve en la gráfica</summary>
+          <div class="selector-herr"><button class="btn mini" id="an-sel-top">Las 6 mayores</button><button class="btn mini" id="an-sel-todas">Todas</button><button class="btn mini" id="an-sel-ninguna">Ninguna</button></div>
+          <div class="selector-lista" id="an-sel-lista"></div>
+        </details>
+      </div>
+    </div>
+    <div class="an-panel" data-sub="protocolos" hidden>
+      <p class="nota">Protocolo de cada conexión del periodo elegido, reconocido por su contenido (como hace Wireshark); si no se reconoce, se nombra por su puerto.</p>
+      <div class="tabla-caja"><table>
+        <thead><tr><th>Protocolo</th><th class="num">Conexiones</th><th class="num">Abiertas</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th>Proporción</th></tr></thead>
+        <tbody id="an-protos"></tbody>
+      </table></div>
+    </div>
+    <div class="an-panel" data-sub="conversaciones" hidden>
+      <div class="tabla-caja"><table>
+        <thead><tr><th>Protocolo</th><th>IP · puerto</th><th>Servidor</th><th>Aplicaciones</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th class="num">Primera</th><th class="num">Última</th></tr></thead>
+        <tbody id="an-conv"></tbody>
+      </table></div>
+    </div>
+    <div class="an-panel" data-sub="extremos" hidden>
+      <div class="tabla-caja"><table>
+        <thead><tr><th>IP</th><th>Nombres</th><th>Aplicaciones</th><th>Puertos</th><th>Protocolos</th><th class="num">Conexiones</th><th class="num">Descarga</th><th class="num">Subida</th><th class="num">Total</th><th class="num">Última</th></tr></thead>
+        <tbody id="an-ext"></tbody>
+      </table></div>
+    </div>
+    <div class="an-panel" data-sub="dns" hidden>
+      <div class="caja separa-abajo">
+        <div class="ajuste">
+          <div><b>Registrar consultas DNS</b><p>Usa el registro de consultas DNS de Windows: dice qué programa pidió cada dominio y qué IP recibió. Al apagarlo, el registro de Windows queda como estaba.</p></div>
+          <button class="interruptor" id="an-dns-sw" role="switch" aria-checked="false" aria-label="Registrar consultas DNS"></button>
+        </div>
+      </div>
+      <div class="tabla-caja"><table>
+        <thead><tr><th class="num">Hora</th><th>Aplicación</th><th>Dominio</th><th>Tipo</th><th>Respuesta</th><th>Estado</th></tr></thead>
+        <tbody id="an-dns"></tbody>
+      </table></div>
+    </div>
+    <div class="an-panel" data-sub="captura" hidden>
+      <div class="caja separa-abajo">
+        <div class="ajuste">
+          <div><b id="cap-estado">Sin captura</b><p>Graba todos los paquetes de las tarjetas de red con el capturador de Windows (pktmon). El archivo .pcapng se abre en Wireshark. Guarda hasta 300 MB; si se llena, conserva lo más reciente.</p></div>
+          <div class="botones"><button class="btn cta" id="cap-iniciar">Iniciar captura</button><button class="btn" id="cap-detener">Detener y guardar</button><button class="btn" id="cap-carpeta">Abrir carpeta</button></div>
+        </div>
+      </div>
+      <div class="tabla-caja"><table>
+        <thead><tr><th>Archivo</th><th class="num">Tamaño</th><th class="num">Fecha</th></tr></thead>
+        <tbody id="cap-lista"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section class="vista" data-vista="juegos" hidden>
+    <div class="barra-herr">
+      <button class="btn cta" id="j-todo">Medir todo</button>
+      <span class="control" id="j-control"></span>
+      <span class="cuenta" id="j-desde"></span>
+    </div>
+    <div class="rejilla">
+      <div class="c12">
+        <h2>Partida en curso</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Juego</th><th>Servidor</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <tbody id="j-vivo"></tbody>
+        </table></div>
+      </div>
+      <div class="c12">
+        <h2>League of Legends · servidores</h2>
+        <p class="nota">Los servidores de juego de Riot no responden ping: se mide a un equipo de la red de Riot que sí responde, en la misma ciudad del servidor. Si ninguno responde, se mide al centro de datos de AWS de esa ciudad o del más cercano.</p>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Región</th><th>Ciudad</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <tbody id="j-lol"></tbody>
+        </table></div>
+      </div>
+      <div class="c12">
+        <h2>Valorant · servidores</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Región</th><th>Ciudad</th><th>Medido en</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <tbody id="j-val"></tbody>
+        </table></div>
+      </div>
+      <div class="c12">
+        <h2>Otro servidor</h2>
+        <div class="barra-herr">
+          <input class="buscar" id="j-host" type="text" placeholder="IP o nombre del servidor" maxlength="253" spellcheck="false">
+          <button class="btn" id="j-medir-host">Medir</button>
+        </div>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Servidor</th><th class="num">Mediana</th><th class="num">Mín</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Últimos 60 s</th><th class="num">Hora</th><th></th></tr></thead>
+          <tbody id="j-propios"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="vista" data-vista="exposicion" hidden>
+    <div class="rejilla">
+      <div class="caja c6"><h2>Entrada desde internet</h2><div id="x-tunel"></div></div>
+      <div class="caja c6"><h2>Cortafuegos de Windows</h2><div id="x-fw"></div></div>
+      <div class="c12">
+        <h2>Conexiones entrantes activas</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Desde</th><th class="num">Puerto local</th><th>Programa</th></tr></thead>
+          <tbody id="x-entrantes"></tbody>
+        </table></div>
+      </div>
+      <div class="c12">
+        <h2>Puertos abiertos a la red</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Protocolo</th><th class="num">Puerto</th><th>Dirección</th><th>Programa</th></tr></thead>
+          <tbody id="x-abiertos"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="vista" data-vista="registro" hidden>
+    <div class="barra-herr">
+      <div class="seg" id="reg-filtro">
+        <button data-v="" aria-pressed="true">Todo</button><button data-v="seguridad">Seguridad</button><button data-v="error">Errores</button><button data-v="aviso">Avisos</button><button data-v="info">Información</button>
+      </div>
+      <span class="cuenta" id="reg-cuenta"></span>
+    </div>
+    <div class="tabla-caja registro" id="reg-lista"></div>
+  </section>
+
+  <section class="vista" data-vista="ajustes" hidden>
+    <div class="rejilla">
+      <div class="caja c7">
+        <h2>Conexión</h2>
+        <div class="ajuste">
+          <div><b>Monitoreo de red</b><p>Registra qué aplicaciones usan internet, cuánto consumen y con qué servidores hablan, con cualquier red (Wi-Fi, cable o el celular).</p></div>
+          <button class="interruptor" id="aj-monitoreo" role="switch" aria-checked="true" aria-label="Monitoreo de red"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Modo discreto</b><p>Con los datos del celular, bloquea Windows Update y la telemetría de Windows.</p></div>
+          <button class="interruptor" id="aj-discreto" role="switch" aria-checked="false" aria-label="Modo discreto"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Velocidad estable</b><p>Con los datos del celular, los programas usan HTTPS normal en vez de QUIC (HTTP/3), que se corta y se vuelve lento al pasar por el cable USB.</p></div>
+          <button class="interruptor" id="aj-quic" role="switch" aria-checked="true" aria-label="Velocidad estable"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>DNS cifrado</b><p>Con los datos del celular, los nombres se resuelven por HTTPS a través del celular.</p></div>
+          <div class="opciones" id="aj-dns">
+            <label><input type="radio" name="dns" value="cloudflare"> Cloudflare</label>
+            <label><input type="radio" name="dns" value="google"> Google</label>
+            <label><input type="radio" name="dns" value="quad9"> Quad9</label>
+          </div>
+        </div>
+      </div>
+      <div class="caja c5">
+        <h2>Apariencia y datos</h2>
+        <div class="ajuste">
+          <div><b>Tema</b></div>
+          <div class="seg" id="aj-tema"><button data-v="oscuro">Oscuro</button><button data-v="claro">Claro</button></div>
+        </div>
+        <div class="ajuste">
+          <div><b>Historial de consumo</b><p>Envía a la papelera los registros diarios por aplicación y servidor.</p></div>
+          <button class="btn peligro" id="aj-borrar">Borrar</button>
+        </div>
+        <div class="ajuste">
+          <div><b>Columnas de las tablas</b><p>Haz clic en un título para ordenar y arrástralo para moverlo. Esto vuelve al orden original.</p></div>
+          <button class="btn" id="aj-columnas">Restablecer</button>
+        </div>
+        <div class="ajuste">
+          <div><b>Iniciar con Windows</b><p id="aj-inicio-nota">Abre TetherLibre junto al reloj al entrar a Windows.</p></div>
+          <button class="interruptor" id="aj-inicio" role="switch" aria-checked="false" aria-label="Iniciar con Windows"></button>
+        </div>
+        <div class="ajuste" id="aj-acceso-fila" hidden>
+          <div><b>Acceso directo</b><p>Pone el ícono de TetherLibre en el escritorio.</p></div>
+          <button class="btn" id="aj-acceso">Crear</button>
+        </div>
+        <div class="ajuste">
+          <div><b>Cerrar TetherLibre</b><p>Desconecta y apaga TetherLibre por completo.</p></div>
+          <button class="btn peligro" id="aj-salir">Cerrar</button>
+        </div>
+      </div>
+      <div class="c12">
+        <h2>Aplicaciones sin acceso a los datos del celular</h2>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Programa</th><th></th></tr></thead>
+          <tbody id="aj-bloqueadas"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

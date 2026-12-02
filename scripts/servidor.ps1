@@ -1,0 +1,2240 @@
+﻿# TetherLibre · servidor local. Corre como administrador; solo escucha en 127.0.0.1.
+param(
+    [Parameter(Mandatory = $true)][string]$Token,
+    [Parameter(Mandatory = $true)][string]$Verificador
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+if ($Token -notmatch '^[A-Za-z0-9_-]{43,64}$' -or $Verificador -notmatch '^[A-Za-z0-9_-]{43,64}$') { exit 2 }
+$esAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $esAdmin) { exit 3 }
+$Host.UI.RawUI.WindowTitle = 'TetherLibre · servidor (no cerrar esta ventana)'
+
+# ======================= Constantes =======================
+$Raiz       = Split-Path -Parent $PSScriptRoot
+$DirBin     = Join-Path $Raiz 'bin'
+$DirUI      = Join-Path $Raiz 'ui'
+$DirPrograma = Join-Path $env:ProgramData 'TetherLibre'
+$DirDatos   = Join-Path $DirPrograma 'datos'
+$DirConsumo = Join-Path $DirDatos 'consumo'
+$DirLog     = Join-Path $DirPrograma 'registros'
+$DirDiag    = Join-Path $Raiz 'diagnostico'
+$Version    = '1.14.7'
+$VersionApp = '2026.12.02.1'
+$RevServidor = '9d'
+$RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
+$RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
+$PuertoUI   = 47800
+$PuertoCanal = 10808
+$PuertoApi  = 19090
+$OrigenUI   = "http://127.0.0.1:$PuertoUI"
+$DirCel     = '/data/local/tmp/tetherlibre'
+$ExeCel     = 'tetherlibre-sb'
+$Paquetes = @{
+    'adb'   = @{ nombre = 'adb' }
+    'win'   = @{ nombre = 'sing-box para Windows' }
+    'arm64' = @{ nombre = 'el motor del celular (ARM64)' }
+    'arm'   = @{ nombre = 'el motor del celular (ARM)' }
+}
+$Discretos = @('windowsupdate.com', 'update.microsoft.com', 'windowsupdate.microsoft.com', 'delivery.mp.microsoft.com',
+    'events.data.microsoft.com', 'vortex.data.microsoft.com', 'settings-win.data.microsoft.com')
+$ServidoresDns = @{
+    'cloudflare' = @{ ip = '1.1.1.1'; nombre = 'cloudflare-dns.com' }
+    'google'     = @{ ip = '8.8.8.8'; nombre = 'dns.google' }
+    'quad9'      = @{ ip = '9.9.9.9'; nombre = 'dns.quad9.net' }
+}
+$Utf8 = New-Object Text.UTF8Encoding $false
+$AdbExe = Join-Path $DirBin 'platform-tools\adb.exe'
+$SbExe  = Join-Path $DirBin 'windows\sing-box.exe'
+
+# ======================= Estado =======================
+$S    = @{ fase = 'detenido'; mensaje = 'Datos del celular apagados'; quiere = $false; serial = $null; arq = $null; cel = @{}
+           desde = $null; cambio = (Get-Date); reintento = (Get-Date); proxInfo = (Get-Date); prefijo = @() }
+$Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [datetime]::MinValue }
+$Ses  = @{ usuario = $null; clave = $null; api = $null }
+$T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
+$E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false
+           serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
+           ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
+$Datos = @{ sesion = @{}; dia = $null }
+# Historial: los días anteriores se leen en segundo plano y quedan sumados por periodo; resumen.json guarda los totales de cada día.
+$ArchResumen = Join-Path $DirConsumo 'resumen.json'
+$Resumen = @{}
+$Historial = [hashtable]::Synchronized(@{ listo = [hashtable]::Synchronized(@{}); resumenNuevo = [hashtable]::Synchronized(@{})
+    orden = (New-Object Collections.ArrayList); cola = (New-Object Collections.ArrayList); hilo = $null; actual = $null
+    fechas = @(); fechasT = [datetime]::MinValue; combinado = @{} })
+$Seg  = @{ rechazos = 0; fallos = (New-Object Collections.ArrayList); avisos = (New-Object Collections.ArrayList); bloqueo = [datetime]::MinValue; carpeta = 'sin revisar'; integridad = 'sin revisar'; ultimo = '' }
+$Eventos = New-Object Collections.ArrayList
+
+# ======================= Utilidades =======================
+function Escribir-Texto([string]$ruta, [string]$texto) {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ruta))
+    [IO.File]::WriteAllText($ruta, $texto, $Utf8)
+}
+
+function Leer-Json([string]$ruta) {
+    if (-not (Test-Path $ruta)) { return $null }
+    try { return ([IO.File]::ReadAllText($ruta, $Utf8) | ConvertFrom-Json) } catch { return $null }
+}
+
+function A-Tabla($o) {
+    # Convierte lo que devuelve ConvertFrom-Json en tablas y listas de PowerShell.
+    if ($null -eq $o) { return $null }
+    if ($o -is [Management.Automation.PSCustomObject]) {
+        $t = @{}
+        foreach ($p in $o.PSObject.Properties) { $t[$p.Name] = A-Tabla $p.Value }
+        return $t
+    }
+    if ($o -is [Array]) { return , @($o | ForEach-Object { A-Tabla $_ }) }
+    return $o
+}
+
+function Aleatorio([int]$n = 32) {
+    $b = New-Object byte[] $n
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($b); $rng.Dispose()
+    return [Convert]::ToBase64String($b).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+function Iguales([string]$a, [string]$b) {
+    # Comparación en tiempo constante (no revela cuántas letras acertó un atacante).
+    if ($null -eq $a -or $null -eq $b -or $a.Length -ne $b.Length) { return $false }
+    $d = 0
+    for ($i = 0; $i -lt $a.Length; $i++) { $d = $d -bor ([int][char]$a[$i] -bxor [int][char]$b[$i]) }
+    return ($d -eq 0)
+}
+
+function Sha256([string]$ruta) { return (Get-FileHash -Path $ruta -Algorithm SHA256).Hash.ToLower() }
+
+function Evento([string]$tipo, [string]$msg) {
+    $e = [ordered]@{ t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); tipo = $tipo; msg = $msg }
+    [void]$Eventos.Add($e)
+    while ($Eventos.Count -gt 400) { $Eventos.RemoveAt(0) }
+    $color = @{ info = 'Gray'; aviso = 'Yellow'; error = 'Red'; seguridad = 'Magenta' }[$tipo]
+    Write-Host ("{0}  {1,-9} {2}" -f (Get-Date -Format 'HH:mm:ss'), $tipo, $msg) -ForegroundColor $color
+    if ($tipo -eq 'seguridad') {
+        $Seg.ultimo = $msg
+        try { [IO.File]::AppendAllText((Join-Path $DirLog 'seguridad.log'), "$($e.t)`t$msg`r`n", $Utf8) } catch { }
+    }
+}
+
+function Fase([string]$f, [string]$m) {
+    if ($S.fase -ne $f) { $S.cambio = Get-Date }
+    $S.fase = $f; $S.mensaje = $m
+}
+
+function Citar([string]$a) {
+    if ($a -eq '') { return '""' }
+    if ($a -notmatch '[\s"]') { return $a }
+    return '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+}
+
+# Grupo de procesos de Windows: si el motor se cierra de cualquier forma (también con «Finalizar tarea»), Windows
+# cierra con él sing-box y los adb que abrió.
+$TrabajoListo = $false
+try {
+    Add-Type -ErrorAction Stop -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class TrabajoTL {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string n);
+    [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr j, int c, IntPtr i, uint l);
+    [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
+    [StructLayout(LayoutKind.Sequential)] struct Basico { public long a; public long b; public uint Banderas; public UIntPtr c; public UIntPtr d; public uint e; public UIntPtr f; public uint g; public uint h; }
+    [StructLayout(LayoutKind.Sequential)] struct Contadores { public ulong a, b, c, d, e, f; }
+    [StructLayout(LayoutKind.Sequential)] struct Extendido { public Basico B; public Contadores C; public UIntPtr m1, m2, m3, m4; }
+    static IntPtr grupo = IntPtr.Zero;
+    public static bool Unir(IntPtr proceso) {
+        if (grupo == IntPtr.Zero) {
+            IntPtr g = CreateJobObject(IntPtr.Zero, null);
+            if (g == IntPtr.Zero) return false;
+            Extendido x = new Extendido(); x.B.Banderas = 0x2000;
+            int n = Marshal.SizeOf(typeof(Extendido)); IntPtr m = Marshal.AllocHGlobal(n);
+            try { Marshal.StructureToPtr(x, m, false); if (!SetInformationJobObject(g, 9, m, (uint)n)) return false; } finally { Marshal.FreeHGlobal(m); }
+            grupo = g;
+        }
+        return AssignProcessToJobObject(grupo, proceso);
+    }
+}
+'@
+    $TrabajoListo = $true
+} catch { }
+function Unir-Grupo($p) { if ($TrabajoListo -and $p) { try { [void][TrabajoTL]::Unir($p.Handle) } catch { } } }
+
+function Ejecutar([string]$exe, [string[]]$argumentos, [int]$ms = 8000) {
+    # Proceso corto con límite de tiempo; nunca se queda colgado esperando a adb.
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = (@($argumentos) | ForEach-Object { Citar $_ }) -join ' '
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($ms)) { try { $p.Kill() } catch { }; return @{ codigo = -1; texto = 'tiempo agotado' } }
+    $txt = ''
+    if ($o.Wait(1500)) { $txt += $o.Result }
+    if ($e.Wait(500)) { $txt += $e.Result }
+    return @{ codigo = $p.ExitCode; texto = $txt }
+}
+
+function Adb([string[]]$a, [int]$ms = 8000) { return Ejecutar $AdbExe (@($S.prefijo) + @($a)) $ms }
+
+function Ultimas([string]$archivo, [int]$n = 4) {
+    try {
+        $r = Join-Path $DirLog $archivo
+        if (Test-Path $r) { return ((Get-Content $r -Tail $n -ErrorAction Stop) -join ' | ') }
+    } catch { }
+    return ''
+}
+
+# ======================= Blindaje de la carpeta =======================
+function En-OneDrive([string]$ruta) {
+    foreach ($v in @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial)) {
+        if ($v -and $ruta.StartsWith($v.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return ($ruta -match '\\OneDrive( - [^\\]+)?\\')
+}
+
+function Aplicar-Permisos([string]$dir, [bool]$lecturaUsuarios) {
+    # Carpeta protegida: dueño Administradores; control total para Administradores y SYSTEM; lectura opcional para Usuarios.
+    # Las subcarpetas y archivos vuelven a heredar de ella.
+    $adm = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+    $sys = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
+    $usr = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'
+    $hereda = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    & icacls.exe $dir /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @($adm, $sys)) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', $hereda, 'None', 'Allow'))) }
+    if ($lecturaUsuarios) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($usr, 'ReadAndExecute', $hereda, 'None', 'Allow'))) }
+    [IO.Directory]::SetAccessControl($dir, $acl)
+    & icacls.exe (Join-Path $dir '*') /reset /T /C /Q | Out-Null
+}
+
+function Se-Puede-Escribir([string]$dir) {
+    $f = Join-Path $dir ('.prueba-' + [guid]::NewGuid().ToString('N'))
+    try { [IO.File]::WriteAllText($f, 'ok'); [IO.File]::Delete($f); return $true } catch { return $false }
+}
+
+function Proteger-Carpetas {
+    # Datos, claves y registros: en ProgramData, solo para administradores (aunque alguien haya creado la carpeta antes).
+    foreach ($d in @($DirPrograma, $DirDatos, $DirConsumo, $DirLog)) { [void][IO.Directory]::CreateDirectory($d) }
+    $datosOk = $false
+    try { Aplicar-Permisos $DirPrograma $false; $datosOk = (Se-Puede-Escribir $DirDatos) -and (Se-Puede-Escribir $DirConsumo) -and (Se-Puede-Escribir $DirLog) } catch { }
+    if (-not $datosOk) {
+        & icacls.exe $DirPrograma /reset /T /C /Q | Out-Null
+        if ((Se-Puede-Escribir $DirDatos) -and (Se-Puede-Escribir $DirConsumo)) {
+            Evento 'seguridad' "No se pudo restringir $DirPrograma; quedó con los permisos normales de Windows."
+        } else {
+            throw "TetherLibre no puede escribir en $DirPrograma. Revisa si un antivirus lo está bloqueando."
+        }
+    }
+    # Carpeta del programa: solo lectura para los usuarios, salvo si está en OneDrive o en una unidad sin permisos.
+    if (En-OneDrive $Raiz) {
+        $Seg.carpeta = 'sin blindar (está en OneDrive)'
+        Evento 'seguridad' 'TetherLibre está dentro de OneDrive: muévelo a una carpeta local, por ejemplo C:\TetherLibre, para blindarlo.'
+        return
+    }
+    $formato = ''
+    try { $formato = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Raiz))).DriveFormat } catch { }
+    if ($formato -ne 'NTFS') {
+        $Seg.carpeta = "sin blindar (unidad $formato)"
+        Evento 'seguridad' "La carpeta está en una unidad $formato, que no admite permisos: muévela a una unidad NTFS para blindarla."
+        return
+    }
+    $raizUnidad = ([IO.Path]::GetPathRoot($Raiz)).TrimEnd('\') -eq $Raiz.TrimEnd('\')
+    $propios = @('TetherLibre.exe', 'TetherLibre.anterior.exe', 'scripts', 'ui', 'bin', 'licencias', 'runtimes', 'LEEME.txt', 'diagnostico', 'capturas', 'actualizacion',
+        'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'Desinstalar.exe')
+    $ajenos = @(Get-ChildItem -LiteralPath $Raiz -Force -ErrorAction SilentlyContinue | Where-Object { $propios -notcontains $_.Name })
+    $enlaces = @(Get-ChildItem -LiteralPath $Raiz -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue)
+    if ($raizUnidad -or $ajenos.Count -gt 0 -or $enlaces.Count -gt 0) {
+        $Seg.carpeta = 'sin blindar (la carpeta tiene otros archivos)'
+        Evento 'seguridad' "No se blinda $Raiz porque tiene archivos que no son de TetherLibre: ponlo en una carpeta propia, por ejemplo C:\TetherLibre."
+        return
+    }
+    try { Aplicar-Permisos $Raiz $true } catch { }
+    $Seg.carpeta = if ((Revisar-Carpeta) -and (Se-Puede-Escribir $Raiz)) { 'blindada' } else { 'con permisos de escritura ajenos' }
+    if ($Seg.carpeta -ne 'blindada') { Evento 'seguridad' 'No se pudo blindar la carpeta del programa: otros usuarios podrían modificarla.' }
+}
+
+function Revisar-Carpeta {
+    $permitidos = @('S-1-5-32-544', 'S-1-5-18')
+    $escritura = [Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership, DeleteSubdirectoriesAndFiles'
+    foreach ($ruta in @($Raiz, (Join-Path $Raiz 'scripts'), $DirUI, $DirBin, $DirPrograma, $DirDatos)) {
+        if (-not (Test-Path $ruta)) { continue }
+        $acl = Get-Acl $ruta
+        $duenio = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($permitidos -notcontains $duenio) { return $false }
+        foreach ($r in $acl.Access) {
+            if ($r.AccessControlType -ne 'Allow') { continue }
+            $sid = try { $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { '' }
+            if ($permitidos -contains $sid) { continue }
+            if (($r.FileSystemRights -band $escritura) -ne 0) { return $false }
+        }
+    }
+    return $true
+}
+
+# ======================= Huellas de integridad =======================
+$ArchHuellas = Join-Path $DirBin 'huellas.json'
+function Huellas { $t = A-Tabla (Leer-Json $ArchHuellas); if (-not $t) { $t = @{} }; return $t }
+function Archivos-Paquete([string]$clave) {
+    switch ($clave) {
+        'adb' { return @(Get-ChildItem -Path (Join-Path $DirBin 'platform-tools') -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) }
+        'win' { return @($SbExe) }
+        default { return @(Join-Path $DirBin "android-$clave\sing-box") }
+    }
+}
+
+function Verificar-Paquete([string]$clave) {
+    $t = Huellas
+    if (-not $t.ContainsKey($clave)) { return $false }
+    $lista = $t[$clave]
+    $archivos = Archivos-Paquete $clave
+    if (@($archivos).Count -eq 0 -or @($archivos).Count -ne @($lista.Keys).Count) { return $false }
+    foreach ($f in $archivos) {
+        if (-not (Test-Path $f)) { return $false }
+        $rel = $f.Substring($DirBin.Length + 1).Replace('/', '\')
+        if (-not $lista.ContainsKey($rel) -or -not (Iguales (Sha256 $f) $lista[$rel])) {
+            Evento 'seguridad' "El archivo $rel no coincide con su huella original: no se ejecuta."
+            $Seg.integridad = "alterado: $rel"
+            return $false
+        }
+    }
+    return $true
+}
+
+# ======================= Programas incluidos =======================
+function Asegurar-Paquete([string]$clave) {
+    if (Verificar-Paquete $clave) { return $true }
+    if ($Seg.integridad -eq 'sin revisar' -or $Seg.integridad -eq 'verificada') { $Seg.integridad = "falta o cambió $($Paquetes[$clave].nombre)" }
+    $S.quiere = $false
+    throw "Falta o cambió $($Paquetes[$clave].nombre). Vuelve a descomprimir TetherLibre desde el zip original."
+}
+
+# ======================= Celular =======================
+function Guardar-IdentidadAdb {
+    # La llave con la que el celular reconoce a este PC vive en el perfil del usuario (.android) y tiene una copia
+    # protegida en ProgramData: si falta en el perfil se repone, así reinstalar TetherLibre no pide autorizar de nuevo.
+    $perfil = Join-Path $env:USERPROFILE '.android'
+    $copia = Join-Path $DirPrograma 'adb'
+    [void][IO.Directory]::CreateDirectory($copia)
+    foreach ($n in @('adbkey', 'adbkey.pub')) {
+        $p = Join-Path $perfil $n; $c = Join-Path $copia $n
+        if (-not (Test-Path $p) -and (Test-Path $c)) {
+            [void][IO.Directory]::CreateDirectory($perfil)
+            Copy-Item $c $p -Force
+            if ($n -eq 'adbkey') { Evento 'info' 'Se repuso la identidad de adb que ya autorizaste en el celular.' }
+        } elseif ((Test-Path $p) -and (-not (Test-Path $c) -or -not (Iguales (Sha256 $p) (Sha256 $c)))) {
+            Copy-Item $p $c -Force
+        }
+    }
+}
+
+function Iniciar-ServidorAdb {
+    if ($E.adbListo) { return }
+    Guardar-IdentidadAdb
+    # Se arranca sin redirigir la salida: con salida redirigida, adb puede dejar colgado al que lo llama.
+    $E.adbPrevio = @(Get-Process -Name 'adb' -ErrorAction SilentlyContinue).Count -gt 0
+    $p = Start-Process -FilePath $AdbExe -ArgumentList 'start-server' -WindowStyle Hidden -PassThru
+    [void]$p.WaitForExit(15000)
+    $E.adbListo = $true
+}
+
+function Buscar-Celular {
+    $S.prefijo = @()
+    $r = Adb @('devices', '-l') 6000
+    $lineas = @(($r.texto -split "`r?`n") | Where-Object { $_ -match '^\S+\s+\S+' -and $_ -notmatch '^\*' -and $_ -notmatch '^List of devices' })
+    $listos = @($lineas | Where-Object { $_ -match '^([A-Za-z0-9._:-]{1,64})\s+device(\s|$)' } | Sort-Object { $_ -notmatch '\susb:' })
+    if ($listos.Count -ge 1) { return @{ serial = ($listos[0] -split '\s+')[0] } }
+    if (@($lineas | Where-Object { $_ -match '\sunauthorized(\s|$)' }).Count -gt 0) { return @{ aviso = 'Acepta en el celular «Permitir depuración USB»' } }
+    if ($lineas.Count -gt 0) { return @{ aviso = 'El celular está conectado pero todavía no responde' } }
+    return @{ aviso = 'Conecta el celular por USB con la depuración USB activada' }
+}
+
+function Tipo-Red([string]$t) {
+    $t = ($t -split ',' | Where-Object { $_ -and $_ -ne 'Unknown' } | Select-Object -First 1)
+    if (-not $t) { return '' }
+    $g = switch -Regex ($t) { '^NR' { '5G'; break } 'LTE' { '4G'; break } 'HSPA|HSDPA|HSUPA|UMTS|WCDMA|TD_SCDMA' { '3G'; break } 'EDGE|GPRS|GSM|CDMA|1xRTT' { '2G'; break } default { '' } }
+    if ($g) { return "$g · $t" } else { return $t }
+}
+
+function Leer-InfoCelular {
+    $r = Adb @('shell', 'getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop gsm.operator.alpha; getprop gsm.network.type; dumpsys battery; echo @@SENAL; dumpsys telephony.registry 2>/dev/null | grep -m1 mSignalStrength; echo @@IP; ip -o -4 addr show 2>/dev/null') 8000
+    if ($r.codigo -ne 0) { return }
+    $l = @($r.texto -split "`r?`n")
+    if ($l.Count -lt 6) { return }
+    $nivel = if ($r.texto -match 'level:\s*(\d+)') { [int]$Matches[1] } else { $null }
+    $temp = if ($r.texto -match 'temperature:\s*(\d+)') { [math]::Round([int]$Matches[1] / 10, 1) } else { $null }
+    $carga = ($r.texto -match '(AC|USB) powered:\s*true')
+    $S.cel = @{
+        marca = $l[0].Trim(); modelo = $l[1].Trim(); android = $l[2].Trim(); abi = $l[3].Trim()
+        operador = (($l[4] -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1)
+        red = (Tipo-Red $l[5].Trim()); bateria = $nivel; temperatura = $temp; cargando = $carga
+        senal = (Senal-Celular $r.texto); anclaje = (Anclaje-Celular $r.texto); wifi = ($r.texto -match '(?m)^\d+:\s*wlan0\s+inet\s')
+    }
+    if ($S.cel.anclaje -and -not $S.avisoAnclaje) { $S.avisoAnclaje = $true; Evento 'aviso' "El $($S.cel.anclaje) del celular está encendido: apágalo. El operador lo cuenta como compartir datos y TetherLibre no lo necesita." }
+    if (-not $S.cel.anclaje) { $S.avisoAnclaje = $false }
+}
+
+function Senal-Celular([string]$t) {
+    # Intensidad de la señal 4G o 5G según Android (dBm y calidad), para ubicar el celular donde la conexión sea estable.
+    $i = $t.IndexOf('@@SENAL'); if ($i -lt 0) { return $null }
+    $x = $t.Substring($i)
+    $num = { param($patron) if ($x -match $patron) { $v = [int]$Matches[1]; if ([math]::Abs($v) -lt 100000) { return $v } }; return $null }
+    $lte = if ($x -match 'mLte=CellSignalStrengthLte:([^,]*)') { $Matches[1] } else { '' }
+    if ($lte -match 'rsrp=(-?\d+)' -and [math]::Abs([int]$Matches[1]) -lt 200) {
+        $o = @{ tipo = 'LTE'; rsrp = [int]$Matches[1] }
+        if ($lte -match 'rsrq=(-?\d+)' -and [math]::Abs([int]$Matches[1]) -lt 100) { $o.rsrq = [int]$Matches[1] }
+        if ($lte -match 'rssnr=(-?\d+)' -and [math]::Abs([int]$Matches[1]) -lt 100) { $o.sinr = [int]$Matches[1] }
+        if ($lte -match 'level=(\d)') { $o.nivel = [int]$Matches[1] }
+        return $o
+    }
+    $nr = if ($x -match 'mNr=CellSignalStrengthNr:([^,]*)') { $Matches[1] } else { '' }
+    if ($nr -match 'ssRsrp\s*=\s*(-?\d+)' -and [math]::Abs([int]$Matches[1]) -lt 200) {
+        $o = @{ tipo = '5G'; rsrp = [int]$Matches[1] }
+        if ($nr -match 'ssSinr\s*=\s*(-?\d+)' -and [math]::Abs([int]$Matches[1]) -lt 100) { $o.sinr = [int]$Matches[1] }
+        if ($nr -match 'level\s*=\s*(\d)') { $o.nivel = [int]$Matches[1] }
+        return $o
+    }
+    return $null
+}
+
+function Anclaje-Celular([string]$t) {
+    # Interfaces que Android crea al compartir datos: anclaje USB (rndis/ncm), zona Wi-Fi (ap/swlan/softap) o Bluetooth.
+    $i = $t.IndexOf('@@IP'); if ($i -lt 0) { return '' }
+    $x = $t.Substring($i)
+    if ($x -match '(?m)^\d+:\s*(rndis\d+|ncm\d+|usb\d+)\s+inet\s') { return 'Anclaje USB' }
+    if ($x -match '(?m)^\d+:\s*(ap\d+|swlan\d+|softap\d+)\s+inet\s') { return 'Zona Wi-Fi' }
+    if ($x -match '(?m)^\d+:\s*(bt-pan)\s+inet\s') { return 'Anclaje Bluetooth' }
+    return ''
+}
+
+function Captura-Celular {
+    # Una vez por conexión se guarda lo que dice Android sobre el anclaje, la señal y el consumo por aplicación (sin el
+    # número de la SIM), para revisar si el celular está compartiendo datos o consumiendo por su cuenta.
+    try {
+        [void][IO.Directory]::CreateDirectory($DirDiag)
+        $cmd = "echo @@FECHA; date; echo @@ANCLAJE; dumpsys tethering 2>&1 | head -n 250; echo @@DUN; settings get global tether_dun_required; echo @@IP; ip -o addr show; echo @@SENAL; dumpsys telephony.registry 2>/dev/null | grep -E 'mSignalStrength|mDataConnectionState|mServiceState' | head -n 6; echo @@NETSTATS; dumpsys netstats 2>&1 | sed -E 's/(subscriberId=)[0-9]+/\1oculto/g; s/(imsi=)[0-9]+/\1oculto/g' | head -c 400000"
+        $null = Start-Process -FilePath $AdbExe -ArgumentList "$($S.prefijo -join ' ') shell `"$cmd`"" -NoNewWindow -PassThru `
+            -RedirectStandardOutput (Join-Path $DirDiag 'celular-diagnostico.txt') -RedirectStandardError (Join-Path $DirLog 'celular-diagnostico-errores.log')
+    } catch { }
+}
+
+function Detener-Celular {
+    if (-not (Test-Path $AdbExe) -or $S.prefijo.Count -eq 0) { return }
+    [void](Adb @('shell', "killall $ExeCel 2>/dev/null || pkill -f 'tetherlibre-s[b]' 2>/dev/null; true") 5000)
+    [void](Adb @('forward', '--remove', "tcp:$PuertoCanal") 5000)
+}
+
+function Config-Celular {
+    $cfg = [ordered]@{
+        log = @{ level = 'warn'; timestamp = $true }
+        dns = @{ servers = @(@{ type = 'udp'; tag = 'dns-celular'; server = '1.1.1.1' }) }
+        inbounds = @(@{ type = 'socks'; tag = 'entrada'; listen = '127.0.0.1'; listen_port = $PuertoCanal
+                        users = @(@{ username = $Ses.usuario; password = $Ses.clave }) })
+        outbounds = @(@{ type = 'direct'; tag = 'salida' })
+        route = @{ final = 'salida'; default_domain_resolver = 'dns-celular' }
+    }
+    return (ConvertTo-Json -InputObject $cfg -Depth 8)
+}
+
+function Abrir-Canal {
+    Escribir-Texto (Join-Path $DirDatos 'celular.json') (Config-Celular)
+    Detener-Celular
+    $r = Adb @('push', (Join-Path $DirDatos 'celular.json'), "$DirCel/celular.json")
+    if ($r.codigo -ne 0) { throw "No se pudo copiar la configuración al celular: $($r.texto)" }
+    [void](Adb @('shell', "chmod 700 $DirCel; chmod 600 $DirCel/celular.json; chmod 700 $DirCel/$ExeCel"))
+    $r = Adb @('forward', "tcp:$PuertoCanal", "tcp:$PuertoCanal")
+    if ($r.codigo -ne 0) { throw "No se pudo abrir el canal USB (adb forward): $($r.texto)" }
+    $remoto = "cd $DirCel && trap 'kill `$P 2>/dev/null' HUP TERM; ./$ExeCel run -c celular.json & P=`$!; wait `$P"
+    $argumentos = "$($S.prefijo -join ' ') shell -n -T `"$remoto`""
+    $Proc.cel = Start-Process -FilePath $AdbExe -ArgumentList $argumentos -NoNewWindow -PassThru `
+        -RedirectStandardOutput (Join-Path $DirLog 'celular.log') -RedirectStandardError (Join-Path $DirLog 'celular-errores.log')
+    $null = $Proc.cel.Handle; Unir-Grupo $Proc.cel
+    Fase 'canal' 'Abriendo el canal USB'
+}
+
+function Probar-Canal {
+    # Saludo SOCKS5 con usuario y clave de la sesión: solo responde 01 00 si el motor del celular es el nuestro.
+    $c = New-Object Net.Sockets.TcpClient
+    try {
+        if (-not $c.ConnectAsync('127.0.0.1', $PuertoCanal).Wait(600)) { return $false }
+        $c.ReceiveTimeout = 1500; $c.SendTimeout = 1500
+        $s = $c.GetStream()
+        $s.Write([byte[]](5, 1, 2), 0, 3)
+        $b = New-Object byte[] 2
+        if ($s.Read($b, 0, 2) -ne 2 -or $b[0] -ne 5 -or $b[1] -ne 2) { return $false }
+        $u = [Text.Encoding]::ASCII.GetBytes($Ses.usuario); $k = [Text.Encoding]::ASCII.GetBytes($Ses.clave)
+        $m = New-Object Collections.Generic.List[byte]
+        $m.Add(1); $m.Add([byte]$u.Length); $m.AddRange($u); $m.Add([byte]$k.Length); $m.AddRange($k)
+        $s.Write($m.ToArray(), 0, $m.Count)
+        return ($s.Read($b, 0, 2) -eq 2 -and $b[0] -eq 1 -and $b[1] -eq 0)
+    } catch { return $false } finally { $c.Close() }
+}
+
+# ======================= PC =======================
+function Cargar-Ajustes {
+    $a = A-Tabla (Leer-Json (Join-Path $DirDatos 'ajustes.json'))
+    $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true }
+    if ($a) {
+        if ($a.ContainsKey('discreto')) { $r.discreto = [bool]$a.discreto }
+        if ($a.ContainsKey('quicTcp')) { $r.quicTcp = [bool]$a.quicTcp }
+        if ($a.ContainsKey('monitoreo')) { $r.monitoreo = [bool]$a.monitoreo }
+        if ($ServidoresDns.ContainsKey([string]$a.dns)) { $r.dns = [string]$a.dns }
+        if ($a.bloqueadas) { $r.bloqueadas = @($a.bloqueadas | Where-Object { Nombre-Valido $_ }) }
+        if ($a.ContainsKey('dnsLog')) { $r.dnsLog = [bool]$a.dnsLog }
+        if (@('activo', 'apagado') -contains [string]$a.dnsLogPrevio) { $r.dnsLogPrevio = [string]$a.dnsLogPrevio }
+    }
+    return $r
+}
+function Guardar-Ajustes { Escribir-Texto (Join-Path $DirDatos 'ajustes.json') (ConvertTo-Json -InputObject $Ajustes -Depth 3) }
+function Nombre-Valido([string]$n) { return ($n -match '^[A-Za-z0-9 _.()\-]{1,80}\.exe$') }
+
+function Config-PC([string]$modo) {
+    $api = @{ clash_api = @{ external_controller = "127.0.0.1:$PuertoApi"; secret = $Ses.api; access_control_allow_origin = @($OrigenUI) } }
+    if ($modo -eq 'monitor') {
+        # Solo observar: todo sale por la red normal del PC (Wi-Fi o cable) y el DNS no se toca.
+        $cfg = [ordered]@{
+            log = @{ level = 'warn'; timestamp = $true }
+            inbounds = @(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30', 'fdfe:dcba:9876::1/126'); mtu = 9000
+                            auto_route = $true; strict_route = $false; dns_mode = 'disabled'; stack = 'mixed' })
+            outbounds = @(@{ type = 'direct'; tag = 'directo' })
+            route = [ordered]@{ rules = @(@{ action = 'sniff' }, @{ ip_cidr = $RangoTun; action = 'reject' }); final = 'directo'; auto_detect_interface = $true; find_process = $true }
+            experimental = $api
+        }
+        return (ConvertTo-Json -InputObject $cfg -Depth 10)
+    }
+    $d = $ServidoresDns[$Ajustes.dns]
+    $reglas = New-Object Collections.ArrayList
+    [void]$reglas.Add(@{ action = 'sniff' })
+    [void]$reglas.Add(@{ protocol = 'dns'; action = 'hijack-dns' })
+    [void]$reglas.Add(@{ ip_cidr = $RangoTun; action = 'reject' })
+    # QUIC (HTTP/3 por UDP 443) viaja dentro del canal USB, que es TCP: se corta y se vuelve lento. Al rechazarlo, el navegador
+    # y los programas usan HTTPS normal por TCP, que pasa por el canal de forma estable.
+    if ($Ajustes.quicTcp) { [void]$reglas.Add(@{ network = 'udp'; port = 443; action = 'reject' }) }
+    if (@($Ajustes.bloqueadas).Count -gt 0) { [void]$reglas.Add(@{ process_name = @($Ajustes.bloqueadas); action = 'reject' }) }
+    if ($Ajustes.discreto) { [void]$reglas.Add(@{ domain_suffix = $Discretos; action = 'reject' }) }
+    $cfg = [ordered]@{
+        log = @{ level = 'warn'; timestamp = $true }
+        dns = [ordered]@{
+            servers = @(@{ type = 'https'; tag = 'dns-remoto'; server = $d.ip; tls = @{ enabled = $true; server_name = $d.nombre }; detour = 'celular' })
+            final = 'dns-remoto'; strategy = 'ipv4_only'; reverse_mapping = $true
+        }
+        # La red de la casa (router, Chromecast, impresoras, otros equipos) no pasa por el celular: se sigue usando directo.
+        inbounds = @(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30'); mtu = 9000
+                        auto_route = $true; strict_route = $true; stack = 'mixed'; route_exclude_address = $RedesLocales })
+        outbounds = @(@{ type = 'socks'; tag = 'celular'; server = '127.0.0.1'; server_port = $PuertoCanal; version = '5'
+                         username = $Ses.usuario; password = $Ses.clave; udp_over_tcp = $true })
+        route = [ordered]@{ rules = $reglas.ToArray(); final = 'celular'; find_process = $true; default_domain_resolver = 'dns-remoto' }
+        experimental = $api
+    }
+    return (ConvertTo-Json -InputObject $cfg -Depth 10)
+}
+
+function Iniciar-PC([string]$modo) {
+    if (-not (Verificar-Paquete 'win')) { throw 'sing-box.exe no pasó la verificación de integridad.' }
+    $ruta = Join-Path $DirDatos "pc-$modo.json"
+    Escribir-Texto $ruta (Config-PC $modo)
+    $Proc.modo = $modo; $Proc.inicioPc = Get-Date
+    $Proc.pc = Start-Process -FilePath $SbExe -ArgumentList "run -c `"$ruta`"" -NoNewWindow -PassThru `
+        -RedirectStandardOutput (Join-Path $DirLog 'pc.log') -RedirectStandardError (Join-Path $DirLog 'pc-errores.log')
+    $null = $Proc.pc.Handle; Unir-Grupo $Proc.pc
+    $T.ultU = $null; $T.ultD = $null; $T.ultT = Get-Date; $E.conns = @{}
+}
+
+function Detener-PC {
+    if ($Proc.pc -and -not $Proc.pc.HasExited) { try { Stop-Process -Id $Proc.pc.Id -Force } catch { } }
+    $Proc.pc = $null; $Proc.modo = $null
+    Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($DirBin, [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { try { Stop-Process -Id $_.Id -Force } catch { } }
+}
+
+function Detener-Todo {
+    Detener-PC
+    Detener-Celular
+    foreach ($k in @('cel', 'push')) { if ($Proc[$k] -and -not $Proc[$k].HasExited) { try { Stop-Process -Id $Proc[$k].Id -Force } catch { } }; $Proc[$k] = $null }
+    $E.conns = @{}; $E.snap = @(); $S.desde = $null
+    Guardar-Dia
+}
+
+function Reaplicar {
+    Guardar-Ajustes
+    if ($S.fase -eq 'conectado') { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Aplicando los ajustes' }
+    if (-not $Ajustes.monitoreo -and $Proc.modo -eq 'monitor') { Detener-PC; Evento 'info' 'Monitoreo de red apagado' }
+}
+
+function Clash([string]$metodo, [string]$ruta) {
+    $req = [Net.HttpWebRequest]::Create("http://127.0.0.1:$PuertoApi$ruta")
+    $req.Method = $metodo; $req.Proxy = $null; $req.Timeout = 1500; $req.ReadWriteTimeout = 1500
+    $req.Headers.Add('Authorization', "Bearer $($Ses.api)")
+    $resp = $req.GetResponse()
+    try { $sr = New-Object IO.StreamReader($resp.GetResponseStream(), $Utf8); return $sr.ReadToEnd() } finally { $resp.Close() }
+}
+
+# ======================= Consumo =======================
+function Archivo-Dia([string]$f) { return (Join-Path $DirConsumo "$f.json") }
+
+function Asegurar-Dia {
+    $hoy = (Get-Date).ToString('yyyy-MM-dd')
+    if ($Datos.dia -and $Datos.dia.fecha -eq $hoy) { return }
+    if ($Datos.dia) {
+        # Cambio de día: se guarda el día que termina y sus totales quedan en el resumen del historial.
+        Guardar-Dia
+        try { $Resumen[[string]$Datos.dia.fecha] = Resumir-Dia $Datos.dia; Guardar-Resumen } catch { }
+        $Historial.fechasT = [datetime]::MinValue
+    }
+    $d = A-Tabla (Leer-Json (Archivo-Dia $hoy))
+    if ($d -isnot [hashtable]) { $d = @{} }
+    Normalizar-Dia $d
+    $d.fecha = $hoy
+    $Datos.dia = $d
+}
+
+function Guardar-Dia {
+    if (-not $Datos.dia) { return }
+    try {
+        # Las series por hora se guardan como listas simples de números.
+        $c = @{}; foreach ($k in @($Datos.dia.Keys)) { $c[$k] = $Datos.dia[$k] }
+        $h = @{}; foreach ($k in @($Datos.dia.horas.Keys)) { $h[$k] = [object[]]@(foreach ($x in $Datos.dia.horas[$k]) { [double]$x }) }
+        $c.horas = $h; $c.horasCel = [object[]]@(foreach ($x in $Datos.dia.horasCel) { [double]$x })
+        Escribir-Texto (Archivo-Dia $Datos.dia.fecha) (ConvertTo-Json -InputObject $c -Depth 6 -Compress)
+    } catch { Evento 'error' "No se pudo guardar el consumo: $($_.Exception.Message)" }
+}
+
+function Sumar([hashtable]$tabla, [string]$clave, [double]$u, [double]$d) {
+    $x = $tabla[$clave]
+    if (-not $x) { $x = @{ u = 0.0; d = 0.0 }; $tabla[$clave] = $x }
+    $x.u = [double]$x.u + $u; $x.d = [double]$x.d + $d
+    return $x
+}
+
+function Datos-App([string]$p) {
+    if (-not $p) { return @('Sin identificar', '') }
+    $p = $p -replace '\s\([^)]*\)$', ''
+    $n = ($p -split '[\\/]')[-1]
+    if (-not $n) { $n = $p }
+    return @($n, $p)
+}
+
+function Dueno-Puerto([string]$red, [string]$puerto) {
+    # Respaldo cuando sing-box no supo qué programa abrió la conexión: dueño del puerto local según Windows (netstat).
+    if ((Get-Date) -gt $E.tablaPuertosT) {
+        $t = @{}
+        $r = Ejecutar (Join-Path $env:SystemRoot 'System32\NETSTAT.EXE') @('-ano') 6000
+        foreach ($l in ($r.texto -split "`r?`n")) {
+            if ($l -match '^\s*(TCP|UDP)\s+\S*:(\d+)\s+\S+\s+(?:\S+\s+)?(\d+)\s*$') { $t["$($Matches[1].ToLower())|$($Matches[2])"] = [int]$Matches[3] }
+        }
+        $n = @{}; foreach ($p in Get-Process) { $n[[int]$p.Id] = @(($p.ProcessName + '.exe'), [string]$p.Path) }
+        $E.tablaPuertos = $t; $E.nombresPid = $n; $E.tablaPuertosT = (Get-Date).AddSeconds(15)
+    }
+    $pid0 = $E.tablaPuertos["$red|$puerto"]
+    if ($pid0 -and $pid0 -gt 4 -and $E.nombresPid[$pid0]) { return $E.nombresPid[$pid0] }
+    return $null
+}
+
+function Medir {
+    try { $snap = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { return }
+    Asegurar-Dia
+    $ahora = Get-Date
+    $nuevo = @{}; $su = 0.0; $sd = 0.0; $porApp = @{}; $protoNuevo = @{}; $appNuevo = @{}
+    $lista = New-Object Collections.ArrayList
+    foreach ($c in @($snap.connections)) {
+        if (-not $c) { continue }
+        $id = [string]$c.id; $u = [double]$c.upload; $d = [double]$c.download
+        $prev = $E.conns[$id]
+        if ($prev) { $du = $u - $prev.u; $dd = $d - $prev.d } else { $du = $u; $dd = $d }
+        if ($du -lt 0) { $du = 0 }; if ($dd -lt 0) { $dd = 0 }
+        $nombre, $ruta = Datos-App ([string]$c.metadata.processPath)
+        $ip = [string]$c.metadata.destinationIP
+        $destino = if ($c.metadata.host) { [string]$c.metadata.host } else { $ip }
+        $red = [string]$c.metadata.network; $pto = [string]$c.metadata.destinationPort
+        if (-not $c.metadata.processPath) {
+            $ap = $E.connApp[$id]
+            if (-not $ap) { try { $ap = Dueno-Puerto $red ([string]$c.metadata.sourcePort) } catch { } }
+            if ($ap) { $nombre = $ap[0]; $ruta = $ap[1]; $appNuevo[$id] = $ap }
+        }
+        # Protocolo que reconoció sing-box (se busca por la dirección de origen y se fija a la conexión).
+        $pi = $E.connProto[$id]
+        if (-not $pi) {
+            $src = [string]$c.metadata.sourceIP; $sp = [string]$c.metadata.sourcePort
+            $x = $Protos[$(if ($src -match ':') { "[$src]:$sp" } else { "${src}:$sp" })]
+            $ini = [DateTime]::MinValue; [void][DateTime]::TryParse([string]$c.start, [ref]$ini)
+            if ($x -and [math]::Abs(($x.t - $ini.ToLocalTime()).TotalSeconds) -lt 30) { $pi = @{ p = [string]$x.p; c = [string]$x.c } }
+            elseif (($ahora - $ini.ToLocalTime()).TotalSeconds -gt 5) { $pi = @{ p = (Proto-Puerto $red $pto); c = '' } }
+        }
+        if ($pi) { $protoNuevo[$id] = $pi }
+        $proto = if ($pi) { $pi.p } else { Proto-Puerto $red $pto }
+        if (-not $prev) {
+            $xp = Sumar $Datos.dia.protos $proto 0 0; $xp.n = [int]$xp.n + 1
+        }
+        $ck = "$red|$ip|$pto"
+        if ($ip -and ($null -eq $prev -or $du -gt 0 -or $dd -gt 0)) {
+            if (-not $Datos.dia.conv.ContainsKey($ck) -and $Datos.dia.conv.Count -ge 2000) { $ck = '(otras)' }
+            $cv = Sumar $Datos.dia.conv $ck $du $dd
+            if (-not $cv.ip) { $cv.ip = $(if ($ck -eq '(otras)') { '(otras)' } else { $ip }); $cv.pt = $pto; $cv.p = $proto; $cv.h = $destino; $cv.apps = @(); $cv.n = 0; $cv.t1 = $ahora.ToString('yyyy-MM-ddTHH:mm:ss') }
+            if (-not $prev) { $cv.n = [int]$cv.n + 1 }
+            if ($cv.p -ne $proto -and $cv.p -in @('tcp', 'udp')) { $cv.p = $proto }
+            if ($destino -ne $ip) { $cv.h = $destino }
+            if (@($cv.apps) -notcontains $nombre -and @($cv.apps).Count -lt 6) { $cv.apps = @($cv.apps) + $nombre }
+            $cv.t2 = $ahora.ToString('yyyy-MM-ddTHH:mm:ss')
+        }
+        if ($du -gt 0 -or $dd -gt 0) {
+            $pa = $porApp[$nombre]; if (-not $pa) { $pa = @(0.0, 0.0); $porApp[$nombre] = $pa }; $pa[0] += $dd; $pa[1] += $du
+            [void](Sumar $Datos.dia.protos $proto $du $dd)
+            $a = Sumar $Datos.sesion $nombre $du $dd; $a.r = $ruta
+            $a = Sumar $Datos.dia.apps $nombre $du $dd; $a.r = $ruta
+            if (-not $Datos.dia.hosts.ContainsKey($destino) -and $Datos.dia.hosts.Count -ge 3000) { $destino = '(otros destinos)' }
+            $h = Sumar $Datos.dia.hosts $destino $du $dd
+            $h.t = $ahora.ToString('yyyy-MM-ddTHH:mm:ss')
+            if (-not $h.ips) { $h.ips = @() }; if (-not $h.apps) { $h.apps = @() }
+            if ($ip -and @($h.ips) -notcontains $ip -and @($h.ips).Count -lt 8) { $h.ips = @($h.ips) + $ip }
+            if (@($h.apps) -notcontains $nombre -and @($h.apps).Count -lt 8) { $h.apps = @($h.apps) + $nombre }
+        }
+        $su += $du; $sd += $dd
+        $nuevo[$id] = @{ u = $u; d = $d }
+        [void]$lista.Add([ordered]@{ id = $id; app = $nombre; ruta = $ruta; host = $destino; ip = $ip
+            puerto = $pto; red = $red; u = $u; d = $d; inicio = [string]$c.start; proto = $proto; origen = [string]$c.metadata.sourcePort; cliente = $(if ($pi) { $pi.c } else { '' }) })
+    }
+    $E.conns = $nuevo; $E.snap = $lista; $E.connProto = $protoNuevo; $E.connApp = $appNuevo
+    $tu = [double]$snap.uploadTotal; $td = [double]$snap.downloadTotal
+    if ($null -ne $T.ultU -and $tu -ge $T.ultU -and $td -ge $T.ultD) { $du = $tu - $T.ultU; $dd = $td - $T.ultD } else { $du = $tu; $dd = $td }
+    $ru = [math]::Max(0, $du - $su); $rd = [math]::Max(0, $dd - $sd)
+    if ($ru -gt 0 -or $rd -gt 0) {
+        [void](Sumar $Datos.sesion 'Conexiones breves' $ru $rd)
+        [void](Sumar $Datos.dia.apps 'Conexiones breves' $ru $rd)
+    }
+    $dt = [math]::Max(0.2, ($ahora - $T.ultT).TotalSeconds)
+    $T.ultU = $tu; $T.ultD = $td; $T.ultT = $ahora; $T.sesU += $du; $T.sesD += $dd
+    if ($Proc.modo -eq 'celular') { $T.celU += $du; $T.celD += $dd; [void](Sumar $Datos.dia 'cel' $du $dd) }
+    [void]$E.serie.Add(@{ u = [math]::Round($du / $dt); d = [math]::Round($dd / $dt) })
+    if ($ru -gt 0 -or $rd -gt 0) { $pa = $porApp['Conexiones breves']; if (-not $pa) { $pa = @(0.0, 0.0); $porApp['Conexiones breves'] = $pa }; $pa[0] += $rd; $pa[1] += $ru }
+    [void]$E.serieApps.Add(@{ t = $ahora.ToString('HH:mm:ss'); dt = $dt; a = $porApp })
+    $hh = 2 * $ahora.Hour
+    foreach ($k in @($porApp.Keys)) {
+        $kk = $k; if (-not $Datos.dia.horas.ContainsKey($kk) -and $Datos.dia.horas.Count -ge 80) { $kk = '(otras)' }
+        $a = $Datos.dia.horas[$kk]; if (-not $a) { $a = [Array]::CreateInstance([double], 48); $Datos.dia.horas[$kk] = $a }
+        $a[$hh] += [double]$porApp[$k][0]; $a[$hh + 1] += [double]$porApp[$k][1]
+    }
+    if ($Proc.modo -eq 'celular') { $Datos.dia.horasCel[$hh] += $dd; $Datos.dia.horasCel[$hh + 1] += $du }
+    while ($E.serieApps.Count -gt 300) { $E.serieApps.RemoveAt(0) }
+    while ($E.serie.Count -gt 180) { $E.serie.RemoveAt(0) }
+    if ($ahora -ge $T.guardar) { Guardar-Dia; $T.guardar = $ahora.AddSeconds(30) }
+}
+
+# ======================= Historial =======================
+function Texto-T($v) { if ($v -is [datetime]) { return $v.ToString('yyyy-MM-ddTHH:mm:ss') }; return [string]$v }
+function A-Serie($v) {
+    # Acepta la lista de 48 valores o, si Windows PowerShell la guardó envuelta, el objeto {value, Count}.
+    $a = [Array]::CreateInstance([double], 48)
+    if ($v -is [hashtable] -and $v.ContainsKey('value')) { $v = $v['value'] }
+    elseif ($v -is [Management.Automation.PSCustomObject] -and $v.PSObject.Properties['value']) { $v = $v.value }
+    if ($null -ne $v) { $l = @($v); for ($i = 0; $i -lt [math]::Min(48, $l.Count); $i++) { try { $a[$i] = [double]$l[$i] } catch { } } }
+    return , $a
+}
+function Acum-Vacio { return @{ apps = @{}; hosts = @{}; protos = @{}; conv = @{}; horas = @{}; horasCel = ([Array]::CreateInstance([double], 48)); cel = @{ u = 0.0; d = 0.0 } } }
+function Normalizar-Dia($d) {
+    foreach ($k in @('apps', 'hosts', 'protos', 'conv', 'horas')) { if ($d[$k] -isnot [hashtable]) { $d[$k] = @{} } }
+    if ($d.cel -isnot [hashtable]) { $d.cel = @{ u = 0.0; d = 0.0 } }
+    foreach ($k in @($d.horas.Keys)) { $d.horas[$k] = A-Serie $d.horas[$k] }
+    $d.horasCel = A-Serie $d.horasCel
+}
+function Unir-Lista($a, $b, [int]$max) {
+    $r = New-Object Collections.ArrayList
+    foreach ($x in @(@($a) + @($b))) { if ($x -and $r.Count -lt $max -and -not $r.Contains($x)) { [void]$r.Add($x) } }
+    return , $r.ToArray()
+}
+function Agregar-Dia($acum, $d) {
+    # Suma un día (o un periodo ya sumado) al acumulado, sin compartir tablas con el original.
+    foreach ($k in @($d.apps.Keys)) { $o = $d.apps[$k]; $x = Sumar $acum.apps $k ([double]$o.u) ([double]$o.d); if ($o.r) { $x.r = [string]$o.r } }
+    foreach ($k in @($d.protos.Keys)) { $o = $d.protos[$k]; $x = Sumar $acum.protos $k ([double]$o.u) ([double]$o.d); $x.n = [int]$x.n + [int]$o.n }
+    foreach ($k in @($d.hosts.Keys)) {
+        $o = $d.hosts[$k]; $x = Sumar $acum.hosts $k ([double]$o.u) ([double]$o.d)
+        $x.ips = Unir-Lista $x.ips $o.ips 8; $x.apps = Unir-Lista $x.apps $o.apps 8
+        $t = Texto-T $o.t; if ($t -gt [string]$x.t) { $x.t = $t }
+    }
+    foreach ($k in @($d.conv.Keys)) {
+        $o = $d.conv[$k]; $x = Sumar $acum.conv $k ([double]$o.u) ([double]$o.d)
+        if (-not $x.ip) { $x.ip = [string]$o.ip; $x.pt = [string]$o.pt; $x.p = [string]$o.p; $x.h = [string]$o.h; $x.n = 0; $x.t1 = Texto-T $o.t1; $x.t2 = '' }
+        elseif ($x.p -in @('tcp', 'udp') -and $o.p -and $o.p -notin @('tcp', 'udp')) { $x.p = [string]$o.p }
+        if ($o.h -and $o.h -ne $o.ip) { $x.h = [string]$o.h }
+        $x.apps = Unir-Lista $x.apps $o.apps 6; $x.n = [int]$x.n + [int]$o.n
+        $t1 = Texto-T $o.t1; $t2 = Texto-T $o.t2
+        if ($t1 -and $t1 -lt [string]$x.t1) { $x.t1 = $t1 }
+        if ($t2 -gt [string]$x.t2) { $x.t2 = $t2 }
+    }
+    foreach ($k in @($d.horas.Keys)) {
+        $a = $acum.horas[$k]; if (-not $a) { $a = [Array]::CreateInstance([double], 48); $acum.horas[$k] = $a }
+        $v = $d.horas[$k]; for ($i = 0; $i -lt 48; $i++) { $a[$i] += $v[$i] }
+    }
+    for ($i = 0; $i -lt 48; $i++) { $acum.horasCel[$i] += $d.horasCel[$i] }
+    $acum.cel.u = [double]$acum.cel.u + [double]$d.cel.u; $acum.cel.d = [double]$acum.cel.d + [double]$d.cel.d
+}
+function Recortar($acum) {
+    # Un periodo largo junta muchos destinos: se guardan los mayores y el resto se suma en una sola fila.
+    foreach ($par in @(@('hosts', 3000, '(otros destinos)'), @('conv', 2000, '(otras)'))) {
+        $t = $acum[$par[0]]; if ($t.Count -le $par[1]) { continue }
+        $orden = @($t.Keys | Where-Object { $_ -ne $par[2] } | Sort-Object { - ([double]$t[$_].u + [double]$t[$_].d) })
+        $resto = $t[$par[2]]; if (-not $resto) { $resto = @{ u = 0.0; d = 0.0; n = 0 } }
+        for ($i = $par[1] - 1; $i -lt $orden.Count; $i++) {
+            $o = $t[$orden[$i]]; $resto.u = [double]$resto.u + [double]$o.u; $resto.d = [double]$resto.d + [double]$o.d; $resto.n = [int]$resto.n + [int]$o.n
+            $t.Remove($orden[$i])
+        }
+        if ($par[0] -eq 'conv') { $resto.ip = '(otras)'; $resto.pt = ''; $resto.p = ''; $resto.h = ''; $resto.apps = @() } else { $resto.ips = @(); $resto.apps = @() }
+        $t[$par[2]] = $resto
+    }
+}
+function Resumir-Dia($d) {
+    # Totales del día y de sus 40 aplicaciones mayores (para el historial del panel y la gráfica por día).
+    $u = 0.0; $dd = 0.0; $apps = @{}; $ou = 0.0; $od = 0.0; $i = 0
+    foreach ($k in @($d.apps.Keys | Sort-Object { - ([double]$d.apps[$_].u + [double]$d.apps[$_].d) })) {
+        $o = $d.apps[$k]; $u += [double]$o.u; $dd += [double]$o.d
+        if ($i -lt 40) { $apps[$k] = @([double]$o.d, [double]$o.u) } else { $od += [double]$o.d; $ou += [double]$o.u }
+        $i++
+    }
+    if ($od -gt 0 -or $ou -gt 0) { $apps['(otras)'] = @($od, $ou) }
+    return @{ u = $u; d = $dd; cu = [double]$d.cel.u; cd = [double]$d.cel.d; apps = $apps; horas = ($d.horas.Count -gt 0) }
+}
+function Defs-Historial {
+    return ((@('A-Tabla', 'A-Serie', 'Texto-T', 'Sumar', 'Unir-Lista', 'Acum-Vacio', 'Normalizar-Dia', 'Agregar-Dia', 'Recortar', 'Resumir-Dia') |
+        ForEach-Object { "function $_ {$((Get-Item "function:$_").Definition)}" }) -join "`n")
+}
+$LectorDias = {
+    param($Hist, $Hilos, [string]$Defs, [string]$dir, [string]$clave, [bool]$sumar, [string[]]$fechas)
+    . ([scriptblock]::Create($Defs))
+    $acum = Acum-Vacio
+    foreach ($f in $fechas) {
+        if ($Hilos.parar) { return }
+        $ruta = Join-Path $dir "$f.json"
+        if (-not [IO.File]::Exists($ruta)) { continue }
+        $d = $null
+        try { $d = A-Tabla ([IO.File]::ReadAllText($ruta, (New-Object Text.UTF8Encoding $false)) | ConvertFrom-Json) } catch { }
+        if ($d -isnot [hashtable]) { continue }
+        Normalizar-Dia $d
+        $Hist.resumenNuevo[$f] = Resumir-Dia $d
+        if ($sumar) { Agregar-Dia $acum $d }
+    }
+    if ($sumar) { Recortar $acum; $Hist.listo[$clave] = $acum }
+}
+function Cargar-Resumen { $t = A-Tabla (Leer-Json $ArchResumen); if ($t -is [hashtable]) { $script:Resumen = $t } }
+function Guardar-Resumen { try { Escribir-Texto $ArchResumen (ConvertTo-Json -InputObject $Resumen -Depth 6 -Compress) } catch { } }
+function Fechas-Guardadas {
+    if ((Get-Date) -lt $Historial.fechasT) { return $Historial.fechas }
+    $Historial.fechas = @(Get-ChildItem -Path $DirConsumo -Filter '*.json' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName } |
+        Where-Object { $_ -match '^\d{4}-\d{2}-\d{2}$' } | Sort-Object)
+    $Historial.fechasT = (Get-Date).AddSeconds(60)
+    return $Historial.fechas
+}
+function Rango-Valido([string]$r, [bool]$sesion) {
+    if ($r -in @('hoy', 'ayer', '7d', '30d', 'todo') -or ($sesion -and $r -eq 'sesion')) { return $r }
+    $f = [datetime]::MinValue
+    if ($r -match '^\d{4}-\d{2}-\d{2}$' -and [datetime]::TryParseExact($r, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$f)) { return $r }
+    return 'hoy'
+}
+function Dias-Rango([string]$r) {
+    # Días guardados que entran en el periodo (sin hoy) y si el periodo incluye hoy.
+    $ahora = Get-Date; $hoy = $ahora.ToString('yyyy-MM-dd'); $hay = @(Fechas-Guardadas)
+    $n = switch ($r) { 'ayer' { 1 } '7d' { 6 } '30d' { 29 } default { 0 } }
+    $l = if ($r -eq 'todo') { $hay } elseif ($r -match '^\d{4}-\d{2}-\d{2}$') { @($r) } elseif ($n) { @($n..1 | ForEach-Object { $ahora.AddDays(-$_).ToString('yyyy-MM-dd') }) } else { @() }
+    return @{ pasadas = [string[]]@($l | Where-Object { $_ -ne $hoy -and $hay -contains $_ }); hoy = ($r -in @('hoy', 'sesion', '7d', '30d', 'todo') -or $r -eq $hoy) }
+}
+function Pedir-Lectura([string]$clave, [bool]$sumar, [string[]]$fechas) {
+    if ($Historial.actual -eq $clave) { return }
+    foreach ($t in $Historial.cola) { if ($t.clave -eq $clave) { return } }
+    [void]$Historial.cola.Add(@{ clave = $clave; sumar = $sumar; fechas = $fechas })
+}
+function Pasado([string[]]$fechas) {
+    # Lo ya sumado de esos días; si todavía no está, se pide al lector en segundo plano.
+    if (-not $fechas -or -not $fechas.Count) { return $null }
+    $clave = $fechas -join ','
+    $a = $Historial.listo[$clave]
+    if ($a) { [void]$Historial.orden.Remove($clave); [void]$Historial.orden.Add($clave); return $a }
+    Pedir-Lectura $clave $true $fechas
+    $E.cargando = $fechas.Count
+    return $null
+}
+function Revisar-Historial {
+    $h = $Historial.hilo
+    if ($h) {
+        if (-not $h.asinc.IsCompleted) { return }
+        try { [void]$h.ps.EndInvoke($h.asinc) } catch { Evento 'error' "No se pudo leer el historial: $($_.Exception.Message)" }
+        try { $h.ps.Dispose() } catch { }
+        $Historial.hilo = $null
+        if ($Historial.actual -and $Historial.listo.ContainsKey($Historial.actual)) { [void]$Historial.orden.Remove($Historial.actual); [void]$Historial.orden.Add($Historial.actual) }
+        $Historial.actual = $null
+        while ($Historial.orden.Count -gt 6) { $k = $Historial.orden[0]; $Historial.orden.RemoveAt(0); $Historial.listo.Remove($k) }
+        if ($Historial.resumenNuevo.Count) {
+            foreach ($k in @($Historial.resumenNuevo.Keys)) { $Resumen[$k] = $Historial.resumenNuevo[$k] }
+            $Historial.resumenNuevo.Clear(); Guardar-Resumen
+        }
+    }
+    if ($Historial.cola.Count) {
+        $t = $Historial.cola[0]; $Historial.cola.RemoveAt(0)
+        $Historial.actual = $t.clave
+        $Historial.hilo = Iniciar-Hilo $LectorDias @($Historial, $Hilos, (Defs-Historial), $DirConsumo, $t.clave, $t.sumar, [string[]]$t.fechas)
+    }
+}
+function Periodo([string]$rango) {
+    # Junta los días del periodo: lo ya sumado de los días anteriores y lo de hoy, en vivo.
+    $p = Dias-Rango $rango
+    $pas = Pasado $p.pasadas
+    if (-not $p.hoy) { if ($pas) { return $pas }; return (Acum-Vacio) }
+    Asegurar-Dia
+    if (-not $pas) { return $Datos.dia }
+    $clave = "$rango|$($Datos.dia.fecha)"
+    $c = $Historial.combinado
+    if ($c.clave -eq $clave -and ((Get-Date) - $c.t).TotalSeconds -lt 10) { return $c.datos }
+    $a = Acum-Vacio; Agregar-Dia $a $pas; Agregar-Dia $a $Datos.dia
+    $Historial.combinado = @{ clave = $clave; t = (Get-Date); datos = $a }
+    return $a
+}
+function Con-Carga($lista) { return [ordered]@{ lista = $lista; cargando = [int]$E.cargando } }
+
+function Lista-Apps([string]$rango = 'hoy') {
+    if ($rango -eq 'sesion') { $tabla = $Datos.sesion } else { $tabla = (Periodo $rango).apps }
+    $activas = @{}
+    if ((Dias-Rango $rango).hoy) { foreach ($c in $E.snap) { $activas[$c.app] = 1 + [int]$activas[$c.app] } }
+    $bloq = @($Ajustes.bloqueadas)
+    $r = New-Object Collections.ArrayList
+    foreach ($k in @($tabla.Keys)) {
+        [void]$r.Add([ordered]@{ app = $k; ruta = [string]$tabla[$k].r; u = [double]$tabla[$k].u; d = [double]$tabla[$k].d
+                                 activas = [int]$activas[$k]; bloqueada = ($bloq -contains $k) })
+    }
+    foreach ($b in $bloq) { if (-not $tabla.ContainsKey($b)) { [void]$r.Add([ordered]@{ app = $b; ruta = ''; u = 0; d = 0; activas = 0; bloqueada = $true }) } }
+    return , @($r | Sort-Object { - ($_.u + $_.d) })
+}
+
+function Lista-Hosts([string]$rango = 'hoy') {
+    $t = (Periodo $rango).hosts
+    $r = New-Object Collections.ArrayList
+    foreach ($k in @($t.Keys)) { $o = $t[$k]; [void]$r.Add([ordered]@{ host = $k; ips = @($o.ips); apps = @($o.apps); u = [double]$o.u; d = [double]$o.d; t = (Texto-T $o.t) }) }
+    return , @($r | Sort-Object { - ($_.u + $_.d) } | Select-Object -First 500)
+}
+
+function Lista-Historial {
+    # Un renglón por día guardado (y hoy en vivo), del más reciente al más antiguo.
+    $hoy = (Get-Date).ToString('yyyy-MM-dd'); $hay = @(Fechas-Guardadas)
+    $falta = [string[]]@($hay | Where-Object { $_ -ne $hoy -and -not $Resumen.ContainsKey($_) })
+    if ($falta.Count) { Pedir-Lectura 'resumen' $false $falta }
+    Asegurar-Dia
+    $todos = @{}; foreach ($f in $hay) { if ($Resumen.ContainsKey($f)) { $todos[$f] = $Resumen[$f] } }
+    $todos[$hoy] = Resumir-Dia $Datos.dia
+    $l = New-Object Collections.ArrayList
+    foreach ($f in @($todos.Keys | Sort-Object -Descending)) {
+        $r = $todos[$f]; $ap = $r.apps; if ($ap -isnot [hashtable]) { $ap = @{} }
+        $top = @($ap.Keys | Where-Object { $_ -ne '(otras)' } | Sort-Object { $v = @($ap[$_]); - ([double]$v[0] + [double]$v[1]) } | Select-Object -First 3 |
+            ForEach-Object { $v = @($ap[$_]); [ordered]@{ app = $_; b = [double]$v[0] + [double]$v[1] } })
+        [void]$l.Add([ordered]@{ fecha = $f; u = [double]$r.u; d = [double]$r.d; cu = [double]$r.cu; cd = [double]$r.cd; top = $top; horas = [bool]$r.horas })
+    }
+    return [ordered]@{ dias = $l.ToArray(); cargando = $falta.Count }
+}
+
+function Total-Hoy {
+    Asegurar-Dia
+    $u = 0.0; $d = 0.0
+    foreach ($k in @($Datos.dia.apps.Keys)) { $u += [double]$Datos.dia.apps[$k].u; $d += [double]$Datos.dia.apps[$k].d }
+    return @{ u = $u; d = $d }
+}
+
+function Red-Actual {
+    if ($Proc.modo -eq 'celular' -and $S.fase -eq 'conectado') { return 'Datos del celular por USB' }
+    if (((Get-Date) - $E.redT).TotalSeconds -lt 10) { return $E.red }
+    $E.redT = Get-Date
+    $p = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -ne 'TetherLibre' })
+    $i = @($p | Where-Object { "$($_.IPv4Connectivity)" -eq 'Internet' -or "$($_.IPv6Connectivity)" -eq 'Internet' }) | Select-Object -First 1
+    if (-not $i) { $i = $p | Select-Object -First 1 }
+    $E.red = if ($i) { "$($i.Name) · $($i.InterfaceAlias)" } else { 'Sin red' }
+    return $E.red
+}
+
+# ======================= Ping de juegos =======================
+# Los servidores de juego de Riot no responden ping. Se mide a equipos de Riot Direct que sí responden y están en la
+# misma ciudad del servidor; se usa el primero que conteste. Si ninguno contesta, se mide por HTTPS al chequeo de salud
+# de AWS en esa ciudad o en la más cercana (precision 'estimado').
+function Ref([string]$id, [string]$juego, [string]$region, [string]$ciudad, [string]$aws, [string]$precision, [string[]]$ips) {
+    return @{ id = $id; juego = $juego; region = $region; ciudad = $ciudad; candidatos = $ips; precision = $precision
+              web = if ($aws) { "https://dynamodb.$aws.amazonaws.com/ping" } else { $null } }
+}
+$RD = @{
+    mia = @('104.160.159.251', '104.160.151.148', '104.160.151.149', '104.160.159.98', '104.160.154.89', '104.160.159.87')
+    scl = @('104.160.143.206', '104.160.143.207', '104.160.159.67', '104.160.159.243', '104.160.159.122', '104.160.159.241')
+    chi = @('104.160.131.146', '104.160.143.91', '104.160.154.93', '104.160.159.26', '104.160.159.154', '104.160.159.136')
+    sao = @('104.160.143.96', '104.160.159.139', '104.160.159.99')
+    ams = @('104.160.151.146', '104.160.151.147', '104.160.159.156', '104.160.143.98', '104.160.151.206', '104.160.159.236')
+    fra = @('104.160.143.125', '104.160.159.166', '104.160.154.66', '104.160.151.233', '104.160.151.234', '104.160.151.198', '104.160.159.157')
+    sto = @('104.160.143.191', '104.160.143.99', '104.160.151.199')
+    ist = @('104.160.143.212', '104.160.159.7', '104.160.154.12')
+    syd = @('104.160.149.118', '104.160.143.184', '104.160.158.0', '104.160.143.185', '104.160.143.224', '104.160.159.90', '104.160.159.116')
+    tyo = @('104.160.143.162', '104.160.143.163', '104.160.159.165', '104.160.143.203', '104.160.159.74', '104.160.159.235')
+    sel = @('104.160.143.197', '104.160.159.33', '104.160.159.164')
+    sin = @('104.160.147.207', '104.160.152.255', '104.160.143.205', '104.160.159.117', '104.160.152.180')
+    mex = @('104.160.143.219', '104.160.143.114')
+    pdx = @('104.160.128.29', '104.160.151.168', '104.160.151.169', '104.160.154.254', '104.160.154.224', '104.160.154.252')
+    sjc = @('104.160.143.178', '104.160.143.179', '104.160.159.118', '104.160.159.141', '104.160.154.126', '104.160.154.253')
+    was = @('104.160.143.76', '104.160.159.145', '104.160.159.127', '104.160.154.87', '104.160.159.78')
+    dfw = @('104.160.151.183', '104.160.159.159', '104.160.159.27', '104.160.159.86', '104.160.154.91', '104.160.152.7')
+    atl = @('104.160.155.196', '104.160.155.197', '104.160.154.86', '104.160.154.88', '104.160.154.92', '104.160.154.90')
+}
+$Referencias = @(
+    (Ref 'control'  'Control'           'Internet'         'Cloudflare · Google' $null '' @('1.1.1.1', '8.8.8.8'))
+    (Ref 'lol-lan'  'League of Legends' 'LAN'  'Miami'           'us-east-1'      'estimado'      $RD.mia)
+    (Ref 'lol-las'  'League of Legends' 'LAS'  'Santiago'        'sa-east-1'      'estimado'      $RD.scl)
+    (Ref 'lol-na'   'League of Legends' 'NA'   'Chicago'         'us-east-2'      'estimado'      $RD.chi)
+    (Ref 'lol-br'   'League of Legends' 'BR'   'São Paulo'       'sa-east-1'      'misma ciudad'  $RD.sao)
+    (Ref 'lol-euw'  'League of Legends' 'EUW'  'Ámsterdam'       'eu-central-1'   'estimado'      $RD.ams)
+    (Ref 'lol-eune' 'League of Legends' 'EUNE' 'Fráncfort'       'eu-central-1'   'misma ciudad'  $RD.fra)
+    (Ref 'lol-ru'   'League of Legends' 'RU'   'Estocolmo'       'eu-north-1'     'misma ciudad'  $RD.sto)
+    (Ref 'lol-tr'   'League of Legends' 'TR'   'Estambul'        'eu-south-1'     'estimado'      $RD.ist)
+    (Ref 'lol-oce'  'League of Legends' 'OCE'  'Sídney'          'ap-southeast-2' 'misma ciudad'  $RD.syd)
+    (Ref 'lol-jp'   'League of Legends' 'JP'   'Tokio'           'ap-northeast-1' 'misma ciudad'  $RD.tyo)
+    (Ref 'lol-kr'   'League of Legends' 'KR'   'Seúl'            'ap-northeast-2' 'misma ciudad'  $RD.sel)
+    (Ref 'lol-sea'  'League of Legends' 'SEA'  'Singapur'        'ap-southeast-1' 'misma ciudad'  $RD.sin)
+    (Ref 'val-mia'  'Valorant'          'LATAM' 'Miami'          'us-east-1'      'estimado'      $RD.mia)
+    (Ref 'val-mex'  'Valorant'          'LATAM' 'Ciudad de México' 'mx-central-1' 'estimado'      $RD.mex)
+    (Ref 'val-scl'  'Valorant'          'LATAM' 'Santiago'       'sa-east-1'      'estimado'      $RD.scl)
+    (Ref 'val-sao'  'Valorant'          'BR'   'São Paulo'       'sa-east-1'      'misma ciudad'  $RD.sao)
+    (Ref 'val-atl'  'Valorant'          'NA'   'Georgia'         'us-east-1'      'estimado'      $RD.atl)
+    (Ref 'val-dfw'  'Valorant'          'NA'   'Texas'           'us-east-2'      'estimado'      $RD.dfw)
+    (Ref 'val-chi'  'Valorant'          'NA'   'Illinois'        'us-east-2'      'estimado'      $RD.chi)
+    (Ref 'val-was'  'Valorant'          'NA'   'N. Virginia'     'us-east-1'      'misma ciudad'  $RD.was)
+    (Ref 'val-sjc'  'Valorant'          'NA'   'N. California'   'us-west-1'      'misma ciudad'  $RD.sjc)
+    (Ref 'val-pdx'  'Valorant'          'NA'   'Oregón'          'us-west-2'      'misma ciudad'  $RD.pdx)
+    (Ref 'val-fra'  'Valorant'          'EU'   'Fráncfort'       'eu-central-1'   'misma ciudad'  $RD.fra)
+)
+$ProcesosJuego = @{
+    'League of Legends.exe' = 'League of Legends'; 'VALORANT-Win64-Shipping.exe' = 'Valorant'; 'cs2.exe' = 'Counter-Strike 2'
+    'dota2.exe' = 'Dota 2'; 'FortniteClient-Win64-Shipping.exe' = 'Fortnite'; 'RocketLeague.exe' = 'Rocket League'
+    'r5apex.exe' = 'Apex Legends'; 'r5apex_dx12.exe' = 'Apex Legends'; 'Overwatch.exe' = 'Overwatch 2'
+}
+$Pings = [hashtable]::Synchronized(@{})
+$PingsPropios = New-Object Collections.ArrayList
+$Elegido = @{}
+$PingsViejos = New-Object Collections.ArrayList
+$MaxVivo = 6
+$Medidores = [runspacefactory]::CreateRunspacePool(1, 30)
+$Medidores.Open()
+$Fijos = [runspacefactory]::CreateRunspacePool(1, 8)
+$Fijos.Open()
+
+function Destino-Valido([string]$h) {
+    if ($h -match '^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$') { return $true }
+    return ($h.Length -le 253 -and $h -match '^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$')
+}
+
+# Corre en un hilo aparte: los tiempos salen exactos y el ciclo principal no se frena.
+$Trabajo = {
+    param($r, [string]$modo, [string[]]$cands, [string]$web, [string]$adb, [string[]]$prefijo, [bool]$vivo)
+    $fin = [DateTime]::Now.AddMinutes(10)
+    $n = if ($vivo) { 300 } else { 10 }
+    $pausa = if ($vivo) { 2000 } else { 300 }
+    function Agregar([double]$v) { [void]$r.muestras.Add(@{ t = [DateTime]::Now; v = $v }) }
+    function Nota([string]$s) { if ($s) { $x = ("$($r.salida) $s").Trim(); if ($x.Length -gt 300) { $x = $x.Substring(0, 300) }; $r.salida = $x } }
+    try {
+        $ip = $null
+        if ($r.parar) { return }
+        if ($modo -eq 'celular') {
+            # Una sola orden en el celular: busca el primer equipo que responde y lo mide. En vivo, un ping por muestra
+            # para que cada resultado llegue al momento (S n time=x, o S n x si no respondió).
+            $medir = if ($vivo) { 'i=0; while [ $i -lt 300 ]; do i=$((i+1)); t=$(ping -c 1 -W 2 -w 2 $ip | grep -o ''time[=<][0-9.]*''); echo S $i ${t:-x}; sleep 1.8; done' }
+                     else { 'ping -c 10 -i 0.5 -W 2 -w 9 $ip' }
+            $cmd = 'for ip in ' + ($cands -join ' ') + '; do ping -c 1 -W 1 -w 2 $ip >/dev/null 2>&1 && { echo IP $ip; ' + $medir + '; break; }; done; echo FIN'
+            $psi = New-Object Diagnostics.ProcessStartInfo $adb
+            $psi.Arguments = ((@($prefijo) + @('shell', ('"' + $cmd + '"'))) -join ' ')
+            $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+            $p = [Diagnostics.Process]::Start($psi); $r.proc = $p
+            $ultimo = 0
+            while ($null -ne ($l = $p.StandardOutput.ReadLine())) {
+                if ($l -match '^IP (\S+)') { $ip = $Matches[1]; $r.medido = $ip; $r.metodo = 'ICMP'; continue }
+                if ($l -match '^S (\d+) x') { Agregar -1; continue }
+                if ($l -match '^S (\d+) time[=<]([\d.]+)') { Agregar ([double]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture)); continue }
+                if ($l -match 'icmp_seq=(\d+).*time[=<]\s*([\d.]+)') {
+                    $seq = [int]$Matches[1]
+                    for ($k = $ultimo + 1; $k -lt $seq; $k++) { Agregar -1 }
+                    $ultimo = $seq; Agregar ([double]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture))
+                } elseif ($l -and $l -notmatch '^(PING|---|FIN|rtt|round-trip)|transmitted') { Nota $l }
+            }
+            Nota ($p.StandardError.ReadToEnd())
+            if ($ip -and -not $vivo) { for ($k = $ultimo + 1; $k -le $n; $k++) { Agregar -1 } }
+        } else {
+            $pg = New-Object Net.NetworkInformation.Ping
+            foreach ($c in $cands) { try { if ("$($pg.Send($c, 1000).Status)" -eq 'Success') { $ip = $c; break } } catch { } }
+            if ($ip) {
+                $r.medido = $ip; $r.metodo = 'ICMP'
+                for ($i = 0; $i -lt $n -and -not $r.parar -and [DateTime]::Now -lt $fin; $i++) {
+                    $t0 = [DateTime]::Now
+                    try { $x = $pg.Send($ip, 2000); if ("$($x.Status)" -eq 'Success') { Agregar ([double]$x.RoundtripTime) } else { Agregar -1 } } catch { Agregar -1 }
+                    $resto = $pausa - ([DateTime]::Now - $t0).TotalMilliseconds; if ($resto -gt 0) { Start-Sleep -Milliseconds ([int]$resto) }
+                }
+            }
+        }
+        if (-not $ip -and $web -and -not $r.parar) {
+            # Respaldo: chequeo de salud de AWS por HTTPS con la conexión abierta (las 2 primeras se descartan).
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+            $r.medido = ([Uri]$web).Host; $r.metodo = 'HTTPS'; $r.salida = ''
+            for ($i = 0; $i -lt $n -and -not $r.parar -and [DateTime]::Now -lt $fin; $i++) {
+                $t0 = [DateTime]::Now
+                $sw = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $q = [Net.HttpWebRequest]::Create($web); $q.Timeout = 2000; $q.ReadWriteTimeout = 2000; $q.KeepAlive = $true; $q.Proxy = $null
+                    $resp = $q.GetResponse(); $s = $resp.GetResponseStream(); $b = New-Object byte[] 256; [void]$s.Read($b, 0, 256); $resp.Close()
+                    $sw.Stop(); Agregar $sw.Elapsed.TotalMilliseconds
+                } catch { Agregar -1; Nota $_.Exception.Message }
+                $resto = $pausa - ([DateTime]::Now - $t0).TotalMilliseconds; if ($resto -gt 0) { Start-Sleep -Milliseconds ([int]$resto) }
+            }
+        }
+        if (-not $r.medido) { $r.medido = '' }
+    } catch { Nota $_.Exception.Message }
+    finally { $r.fin = [DateTime]::Now; $r.listo = $true }
+}
+
+function Iniciar-Ping([string]$id, [string[]]$candidatos, [string]$web, [bool]$vivo) {
+    if ($id -notmatch '^[a-z0-9.-]{1,60}$') { return }
+    $candidatos = @($candidatos | Where-Object { Destino-Valido $_ })
+    if (-not $candidatos.Count) { return }
+    $x = $Pings[$id]
+    if ($x -and -not $x.listo) { if ($vivo -eq [bool]$x.vivo) { return }; Parar-Ping $id; [void]$PingsViejos.Add($x) }
+    # El que respondió la última vez va primero.
+    if ($Elegido[$id] -and $candidatos -contains $Elegido[$id]) { $candidatos = @($Elegido[$id]) + @($candidatos | Where-Object { $_ -ne $Elegido[$id] }) }
+    $cel = ($Proc.modo -eq 'celular' -and $S.fase -eq 'conectado' -and $S.prefijo.Count -gt 0)
+    $r = [hashtable]::Synchronized(@{ id = $id; inicio = (Get-Date); desde = $(if ($cel) { 'celular' } else { 'PC' }); vivo = $vivo; parar = $false; listo = $false
+        medido = $null; metodo = $null; salida = ''; muestras = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); proc = $null; fin = $null })
+    $ps = [powershell]::Create(); $ps.RunspacePool = $Medidores
+    [void]$ps.AddScript($Trabajo).AddArgument($r).AddArgument($(if ($cel) { 'celular' } else { 'pc' })).AddArgument([string[]]$candidatos).AddArgument([string]$web).AddArgument($AdbExe).AddArgument([string[]]@($S.prefijo)).AddArgument($vivo)
+    $r.ps = $ps; $r.asinc = $ps.BeginInvoke()
+    $Pings[$id] = $r
+}
+
+function Parar-Ping([string]$id) {
+    $r = $Pings[$id]; if (-not $r) { return }
+    $r.parar = $true
+    if ($r.proc) { try { if (-not $r.proc.HasExited) { $r.proc.Kill() } } catch { } }
+}
+
+function Avanzar-Pings {
+    foreach ($id in @($Pings.Keys)) { $x = $Pings[$id]; if ($x.listo -and -not $x.ps -and $x.fin -and ((Get-Date) - $x.fin).TotalMinutes -gt 15 -and $id -like 'vivo-*') { $Pings.Remove($id) } }
+    foreach ($v in @($PingsViejos)) { if ($v.listo) { try { [void]$v.ps.EndInvoke($v.asinc); $v.ps.Dispose() } catch { }; $PingsViejos.Remove($v) } }
+    foreach ($id in @($Pings.Keys)) {
+        $r = $Pings[$id]
+        if (-not $r.listo) {
+            $limite = if ($r.vivo) { 620 } else { 60 }
+            if (((Get-Date) - $r.inicio).TotalSeconds -gt $limite) { Parar-Ping $id }
+            # Con datos del celular el ping sale del celular: si se desconecta, se para.
+            if ($r.desde -eq 'celular' -and $S.fase -ne 'conectado') { Parar-Ping $id }
+            continue
+        }
+        if ($r.ps) {
+            try { [void]$r.ps.EndInvoke($r.asinc) } catch { }
+            $r.ps.Dispose(); $r.ps = $null; $r.asinc = $null; $r.proc = $null
+            if ($r.metodo -eq 'ICMP' -and $r.medido) { $Elegido[$id] = $r.medido }
+        }
+    }
+}
+
+function Calcular($r) {
+    # Mediana, mínimo, jitter, pérdida y picos como lolvalue.com: pico = al menos 20 ms y 50 % por encima de la mediana.
+    $todas = @($r.muestras.ToArray())
+    if ($r.vivo) { $todas = @($todas | Select-Object -Skip 2 | Where-Object { ([DateTime]::Now - $_.t).TotalSeconds -le 60 }) }
+    else { $todas = @($todas | Select-Object -Skip 2) }
+    $v = @($todas | ForEach-Object { [double]$_.v })
+    $ok = @($v | Where-Object { $_ -ge 0 })
+    $o = [ordered]@{ muestras = $v.Count; mediana = $null; min = $null; jitter = $null; perdida = $null; picos = $null }
+    if ($v.Count) { $o.perdida = [math]::Round(100 * ($v.Count - $ok.Count) / $v.Count) }
+    if ($ok.Count) {
+        $s = @($ok | Sort-Object)
+        $m = if ($s.Count % 2) { $s[[int][math]::Floor($s.Count / 2)] } else { ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2 }
+        $o.mediana = [math]::Round($m, 1); $o.min = [math]::Round($s[0], 1)
+        $d = 0.0; for ($i = 1; $i -lt $ok.Count; $i++) { $d += [math]::Abs($ok[$i] - $ok[$i - 1]) }
+        $o.jitter = if ($ok.Count -gt 1) { [math]::Round($d / ($ok.Count - 1), 1) } else { 0 }
+        $o.picos = @($ok | Where-Object { $_ - $m -ge 20 -and $_ -ge 1.5 * $m }).Count
+    }
+    return $o
+}
+
+function Con-Resultado($o) {
+    $r = $Pings[$o.id]
+    if (-not $r) { $o.resultado = $null; return $o }
+    $c = Calcular $r
+    $estado = if (-not $r.listo) { if ($r.vivo) { 'en vivo' } else { 'midiendo' } } elseif ($null -ne $c.mediana) { 'listo' } else { 'sin respuesta' }
+    $serie = $null
+    if ($r.vivo) { $serie = @($r.muestras.ToArray() | Select-Object -Skip 2 | Where-Object { ([DateTime]::Now - $_.t).TotalSeconds -le 60 } | ForEach-Object { if ($_.v -ge 0) { [math]::Round($_.v, 1) } else { -1 } }) }
+    $o.resultado = [ordered]@{ estado = $estado; vivo = [bool]$r.vivo; medido = $r.medido; metodo = $r.metodo; desde = $r.desde
+        t = $(if ($r.fin) { $r.fin.ToString('HH:mm:ss') } else { (Get-Date).ToString('HH:mm:ss') }); serie = $serie
+        mediana = $c.mediana; min = $c.min; jitter = $c.jitter; perdida = $c.perdida; picos = $c.picos; muestras = $c.muestras }
+    return $o
+}
+
+function Juegos-EnVivo {
+    $vivo = [ordered]@{}
+    foreach ($c in $E.snap) {
+        $j = $ProcesosJuego[[string]$c.app]
+        if ($j -and $c.red -eq 'udp' -and (Destino-Valido ([string]$c.ip))) {
+            $id = "vivo-$($c.ip)"
+            if (-not $vivo.Contains($id)) { $vivo[$id] = [ordered]@{ id = $id; juego = $j; region = 'Partida en curso'; host = [string]$c.ip; puerto = [string]$c.puerto } }
+        }
+    }
+    return @($vivo.Values)
+}
+
+function Todos-Destinos {
+    $t = @{}
+    foreach ($o in $Referencias) { $t[$o.id] = $o }
+    foreach ($o in @(Juegos-EnVivo) + @($PingsPropios)) { $t[$o.id] = @{ id = $o.id; candidatos = @($o.host); web = $null } }
+    return $t
+}
+
+function Lista-Juegos {
+    return [ordered]@{
+        medidoDesde = if ($Proc.modo -eq 'celular' -and $S.fase -eq 'conectado') { 'el celular' } else { 'el PC' }
+        enVivo = @(Juegos-EnVivo | ForEach-Object { Con-Resultado $_ })
+        referencias = @($Referencias | ForEach-Object { Con-Resultado ([ordered]@{ id = $_.id; juego = $_.juego; region = $_.region; ciudad = $_.ciudad; precision = $_.precision; candidatos = $_.candidatos.Count }) })
+        propios = @($PingsPropios | ForEach-Object { Con-Resultado ([ordered]@{ id = $_.id; juego = 'Otro servidor'; region = ''; host = $_.host }) })
+    }
+}
+
+function Medir-Juegos($cuerpo) {
+    if ($cuerpo.host) {
+        $h = ([string]$cuerpo.host).Trim()
+        if (-not (Destino-Valido $h)) { return 'Escribe una IP o un nombre de servidor válido.' }
+        $id = 'propio-' + (($h.ToLower() -replace '[^a-z0-9.-]', '-'))
+        if ($id.Length -gt 60) { $id = $id.Substring(0, 60) }
+        if (-not @($PingsPropios | Where-Object { $_.id -eq $id }).Count) {
+            [void]$PingsPropios.Insert(0, @{ id = $id; host = $h })
+            while ($PingsPropios.Count -gt 8) { $PingsPropios.RemoveAt($PingsPropios.Count - 1) }
+        }
+        Iniciar-Ping $id @($h) $null $false
+        return $null
+    }
+    $todos = Todos-Destinos
+    foreach ($id in @($cuerpo.ids | Select-Object -First 60)) {
+        $d = $todos[[string]$id]
+        if ($d -and -not ($Pings[$d.id] -and $Pings[$d.id].vivo -and -not $Pings[$d.id].listo)) { Iniciar-Ping $d.id $d.candidatos $d.web $false }
+    }
+    return $null
+}
+
+function Vivo-Juego($cuerpo) {
+    $id = [string]$cuerpo.id
+    $d = (Todos-Destinos)[$id]
+    if (-not $d) { return 'Ese servidor no está en la lista.' }
+    if (-not $cuerpo.activo) { Parar-Ping $id; return $null }
+    $activos = @($Pings.Values | Where-Object { $_.vivo -and -not $_.listo -and $_.id -ne $id }).Count
+    if ($activos -ge $MaxVivo) { return "Puedes seguir en vivo hasta $MaxVivo servidores a la vez." }
+    Iniciar-Ping $d.id $d.candidatos $d.web $true
+    return $null
+}
+
+function Resumen-Pings {
+    return @($Pings.Values | Sort-Object { $_.inicio } -Descending | Select-Object -First 30 | ForEach-Object {
+        $c = Calcular $_
+        [ordered]@{ id = $_.id; desde = $_.desde; vivo = [bool]$_.vivo; listo = [bool]$_.listo; medido = $_.medido; metodo = $_.metodo
+            muestras = $_.muestras.Count; mediana = $c.mediana; perdida = $c.perdida; salida = $_.salida }
+    })
+}
+
+$E.serieApps = New-Object Collections.ArrayList
+$E.connProto = @{}
+$E.connApp = @{}; $E.tablaPuertos = @{}; $E.nombresPid = @{}; $E.tablaPuertosT = [datetime]::MinValue
+# ======================= Análisis (lo útil de Wireshark) =======================
+# Protocolos: sing-box detecta el protocolo de cada conexión (TLS, QUIC, HTTP, DNS, STUN, BitTorrent…) y lo anuncia en su
+# flujo de registros (/logs de la API local, nivel debug). Un hilo aparte lo lee y guarda el protocolo por puerto de origen.
+$Protos = [hashtable]::Synchronized(@{})
+$Hilos = [hashtable]::Synchronized(@{ parar = $false })
+$LectorProtos = {
+    param($Protos, $Hilos, [int]$puerto, [string]$secreto)
+    $ids = @{}
+    while (-not $Hilos.parar) {
+        try {
+            $q = [Net.HttpWebRequest]::Create("http://127.0.0.1:$puerto/logs?level=debug")
+            $q.Proxy = $null; $q.Timeout = 3000; $q.ReadWriteTimeout = [Threading.Timeout]::Infinite
+            $q.Headers.Add('Authorization', "Bearer $secreto")
+            $resp = $q.GetResponse()
+            $sr = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+            $Hilos.protosVivo = $true
+            while (-not $Hilos.parar -and $null -ne ($l = $sr.ReadLine())) {
+                if ($l -notmatch '"payload":\s*"\[(\d+) [^\]]*\] ([^"]*)"') { continue }
+                $id = $Matches[1]; $m = $Matches[2]
+                if ($m -match 'inbound (?:packet |DNS |DNS packet )?connection from (\S+)$') {
+                    $ids[$id] = $Matches[1]
+                    if ($ids.Count -gt 4000) { $ids.Clear() }
+                } elseif ($m -match '^router: sniffed (?:packet )?protocol: ([\w-]+)(?:, domain: ([^,]+))?(?:, client: (\S+))?') {
+                    $src = $ids[$id]
+                    if ($src) {
+                        $Protos[$src] = @{ p = $Matches[1]; d = $Matches[2]; c = $Matches[3]; t = [DateTime]::Now }
+                        if ($Protos.Count -gt 6000) {
+                            $viejo = [DateTime]::Now.AddMinutes(-10)
+                            foreach ($k in @($Protos.Keys)) { if ($Protos[$k].t -lt $viejo) { $Protos.Remove($k) } }
+                        }
+                    }
+                }
+            }
+            $resp.Close()
+        } catch { }
+        $Hilos.protosVivo = $false
+        Start-Sleep -Seconds 2
+    }
+}
+
+# Consultas DNS: el registro del cliente DNS de Windows (evento 3008) dice qué programa pidió cada nombre y qué IP recibió.
+# Solo se activa si el usuario lo enciende; al apagarlo se deja el registro como estaba.
+$Dns = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
+$LogDns = 'Microsoft-Windows-DNS-Client/Operational'
+$LectorDns = {
+    param($Dns, $Hilos, [string]$log)
+    $ultimo = [long]0
+    try {
+        $r0 = New-Object Diagnostics.Eventing.Reader.EventLogReader((New-Object Diagnostics.Eventing.Reader.EventLogQuery($log, 'LogName', '*[System[(EventID=3008)]]')))
+        $r0.Seek([IO.SeekOrigin]::End, 0); $e0 = $r0.ReadEvent(); if ($e0) { $ultimo = [long]$e0.RecordId }
+    } catch { }
+    $nombres = @{}; $tNombres = [DateTime]::MinValue
+    $tipos = @{ '1' = 'A'; '28' = 'AAAA'; '5' = 'CNAME'; '65' = 'HTTPS'; '12' = 'PTR'; '16' = 'TXT'; '33' = 'SRV'; '15' = 'MX'; '6' = 'SOA'; '2' = 'NS' }
+    while (-not $Hilos.parar -and $Hilos.dnsActivo) {
+        try {
+            if (([DateTime]::Now - $tNombres).TotalSeconds -gt 10) { $nombres = @{}; foreach ($p in Get-Process) { $nombres[[int]$p.Id] = $p.ProcessName }; $tNombres = [DateTime]::Now }
+            $q = New-Object Diagnostics.Eventing.Reader.EventLogQuery($log, 'LogName', "*[System[(EventID=3008) and (EventRecordID>$ultimo)]]")
+            $rd = New-Object Diagnostics.Eventing.Reader.EventLogReader($q)
+            while ($null -ne ($ev = $rd.ReadEvent())) {
+                $ultimo = [math]::Max($ultimo, [long]$ev.RecordId)
+                $x = $ev.ToXml()
+                $d = @{}
+                foreach ($m in [regex]::Matches($x, "<Data Name='(\w+)'>([^<]*)</Data>")) { $d[$m.Groups[1].Value] = [Net.WebUtility]::HtmlDecode($m.Groups[2].Value) }
+                $ips = @(([string]$d.QueryResults -split ';') | ForEach-Object { $_.Trim() -replace '^::ffff:', '' } | Where-Object { $_ -match '^[\d.]+$|^[0-9a-fA-F:]+:[0-9a-fA-F:]*$' })
+                $pid0 = [int]$ev.ProcessId
+                [void]$Dns.Add(@{ t = $ev.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss'); app = $(if ($nombres[$pid0]) { $nombres[$pid0] + '.exe' } else { "PID $pid0" })
+                    nombre = [string]$d.QueryName; tipo = $(if ($tipos[[string]$d.QueryType]) { $tipos[[string]$d.QueryType] } else { [string]$d.QueryType })
+                    estado = [int]$d.QueryStatus; ips = $ips })
+                $ev.Dispose()
+            }
+            while ($Dns.Count -gt 3000) { $Dns.RemoveAt(0) }
+        } catch { $Hilos.dnsError = $_.Exception.Message }
+        Start-Sleep -Seconds 2
+    }
+}
+
+# Redes conectadas: todas las tarjetas activas con sus direcciones, puerta de enlace, DNS, Wi-Fi y tráfico actual.
+$Redes = [hashtable]::Synchronized(@{ lista = @(); error = '' })
+$LectorRedes = {
+    param($Redes, $Hilos)
+    $ant = @{}; $tAnt = [DateTime]::Now; $wifi = @{}; $tWifi = [DateTime]::MinValue; $cim = @{ perfiles = @{}; metricas = @{}; rutas = @{} }; $tCim = [DateTime]::MinValue
+    function Campo([string]$txt, [string]$clave) { if ($txt -match "(?m)^\s*(?:$clave)\s*:\s*(.+?)\s*$") { return $Matches[1] } else { return '' } }
+    while (-not $Hilos.parar) {
+        try {
+            $ahora = [DateTime]::Now
+            if (($ahora - $tCim).TotalSeconds -ge 10) {
+                $tCim = $ahora; $c = @{ perfiles = @{}; metricas = @{}; rutas = @{} }
+                try { foreach ($p in Get-NetConnectionProfile -ErrorAction Stop) { $c.perfiles[[int]$p.InterfaceIndex] = @{ nombre = [string]$p.Name; categoria = [string]$p.NetworkCategory; v4 = [string]$p.IPv4Connectivity; v6 = [string]$p.IPv6Connectivity } } } catch { }
+                try { foreach ($i in Get-NetIPInterface -AddressFamily IPv4 -ErrorAction Stop) { $c.metricas[[int]$i.InterfaceIndex] = [int]$i.InterfaceMetric } } catch { }
+                try { foreach ($r in Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop | Where-Object { $_.DestinationPrefix -in @('0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1') }) {
+                        $m = [int]$r.RouteMetric + [int]$c.metricas[[int]$r.InterfaceIndex]; $k = [int]$r.InterfaceIndex
+                        if ($r.DestinationPrefix -ne '0.0.0.0/0') { $m = -1 }
+                        if (-not $c.rutas.ContainsKey($k) -or $m -lt $c.rutas[$k]) { $c.rutas[$k] = $m } } } catch { }
+                $cim = $c
+                # Wi-Fi: SSID, señal, banda, canal y velocidades según netsh (en español o inglés).
+                $w = @{}
+                try {
+                    $psi = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32\netsh.exe'); $psi.Arguments = 'wlan show interfaces'
+                    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true
+                    $psi.StandardOutputEncoding = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
+                    $pr = [Diagnostics.Process]::Start($psi); $txt = $pr.StandardOutput.ReadToEnd(); [void]$pr.WaitForExit(5000)
+                    foreach ($b in ($txt -split '(?m)^\s*(?=(?:Nombre|Name)\s*:)')) {
+                        $n = Campo $b 'Nombre|Name'; if (-not $n) { continue }
+                        $w[$n] = @{ ssid = (Campo $b 'SSID'); senal = (Campo $b 'Se.{1,2}al|Signal'); radio = (Campo $b 'Tipo de radio|Radio type'); banda = (Campo $b 'Banda|Band')
+                                    canal = (Campo $b 'Canal|Channel'); bajada = (Campo $b 'Velocidad de recepci.{1,2}n \(Mbps\)|Receive rate \(Mbps\)'); subida = (Campo $b 'Velocidad de transmisi.{1,2}n \(Mbps\)|Transmit rate \(Mbps\)')
+                                    seguridad = (Campo $b 'Autenticaci.{1,2}n|Authentication') }
+                    }
+                } catch { }
+                $wifi = $w
+            }
+            $dt = [math]::Max(0.5, ($ahora - $tAnt).TotalSeconds); $tAnt = $ahora
+            $lista = New-Object Collections.ArrayList
+            foreach ($ni in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+                if ("$($ni.OperationalStatus)" -ne 'Up' -or "$($ni.NetworkInterfaceType)" -in @('Loopback', 'Tunnel')) { continue }
+                $ip = $ni.GetIPProperties()
+                $idx = -1; try { $idx = $ip.GetIPv4Properties().Index } catch { }
+                $v4 = @($ip.UnicastAddresses | Where-Object { "$($_.Address.AddressFamily)" -eq 'InterNetwork' -and -not "$($_.Address)".StartsWith('169.254.') } | ForEach-Object { "$($_.Address)/$($_.PrefixLength)" })
+                $v6 = @($ip.UnicastAddresses | Where-Object { "$($_.Address.AddressFamily)" -eq 'InterNetworkV6' -and -not $_.Address.IsIPv6LinkLocal } | ForEach-Object { "$($_.Address)" })
+                if (-not $v4.Count -and -not $v6.Count) { continue }
+                $st = $ni.GetIPStatistics(); $rx = [double]$st.BytesReceived; $tx = [double]$st.BytesSent
+                $a = $ant[$ni.Id]; $ant[$ni.Id] = @($rx, $tx)
+                $desc = [string]$ni.Description; $nombre = [string]$ni.Name
+                $tipo = switch -regex ("$($ni.NetworkInterfaceType)|$desc|$nombre") {
+                    'TetherLibre|Wintun' { 'TetherLibre'; break }
+                    '^Wireless' { 'Wi-Fi'; break }
+                    'Remote NDIS|RNDIS|USB' { 'USB'; break }
+                    'Hyper-V|VMware|VirtualBox|vEthernet|Virtual|TAP-|WireGuard|VPN|Tailscale|ZeroTier' { 'Virtual'; break }
+                    '^Ethernet' { 'Ethernet'; break }
+                    default { 'Otra' }
+                }
+                $perf = $cim.perfiles[[int]$idx]
+                [void]$lista.Add([ordered]@{
+                    nombre = $nombre; descripcion = $desc; tipo = $tipo; red = $(if ($perf) { $perf.nombre } else { '' }); categoria = $(if ($perf) { $perf.categoria } else { '' })
+                    conectividad = $(if ($perf) { if ($perf.v4 -eq 'Internet' -or $perf.v6 -eq 'Internet') { 'Internet' } elseif ($perf.v4 -eq 'LocalNetwork' -or $perf.v6 -eq 'LocalNetwork') { 'Solo red local' } else { 'Sin internet' } } else { '' })
+                    ipv4 = $v4; ipv6 = @($v6 | Select-Object -First 3); puerta = @($ip.GatewayAddresses | ForEach-Object { "$($_.Address)" } | Where-Object { $_ -and $_ -ne '0.0.0.0' -and $_ -ne '::' })
+                    dns = @($ip.DnsAddresses | ForEach-Object { "$_" } | Where-Object { $_ -notlike 'fec0:*' } | Select-Object -First 4)
+                    mac = (($ni.GetPhysicalAddress().GetAddressBytes() | ForEach-Object { $_.ToString('X2') }) -join ':'); velocidad = [double]$ni.Speed
+                    metrica = $(if ($cim.rutas.ContainsKey([int]$idx)) { $cim.rutas[[int]$idx] } else { $null })
+                    rx = $rx; tx = $tx; bajada = $(if ($a) { [math]::Max(0, ($rx - $a[0]) / $dt) } else { 0 }); subida = $(if ($a) { [math]::Max(0, ($tx - $a[1]) / $dt) } else { 0 })
+                    wifi = $wifi[$nombre] })
+            }
+            # La que lleva el tráfico a internet: la de menor métrica con ruta por defecto (las rutas /1 de un túnel ganan).
+            $con = @($lista | Where-Object { $null -ne $_.metrica } | Sort-Object { $_.metrica })
+            foreach ($x in $lista) { $x.principal = ($con.Count -gt 0 -and [object]::ReferenceEquals($x, $con[0])) }
+            $Redes.lista = @($lista | Sort-Object { -not $_.principal }, { $_.tipo -eq 'Virtual' }, { $_.nombre }); $Redes.error = ''
+        } catch { $Redes.error = $_.Exception.Message }
+        Start-Sleep -Seconds 2
+    }
+}
+
+function Iniciar-Hilo($script, [object[]]$argumentos) {
+    $ps = [powershell]::Create(); $ps.RunspacePool = $Fijos
+    [void]$ps.AddScript($script)
+    foreach ($a in $argumentos) { [void]$ps.AddArgument($a) }
+    return @{ ps = $ps; asinc = $ps.BeginInvoke() }
+}
+
+function Asegurar-Hilos {
+    if (-not $Hilos.protos -or $Hilos.protos.asinc.IsCompleted) { $Hilos.protos = Iniciar-Hilo $LectorProtos @($Protos, $Hilos, $PuertoApi, $Ses.api) }
+    if (-not $Hilos.redes -or $Hilos.redes.asinc.IsCompleted) { $Hilos.redes = Iniciar-Hilo $LectorRedes @($Redes, $Hilos) }
+    Revisar-Captura
+    Revisar-Confirmacion
+    Revisar-Historial
+    if ($Ajustes.dnsLog -and (-not $Hilos.dns -or $Hilos.dns.asinc.IsCompleted)) {
+        $Hilos.dnsActivo = $true
+        $Hilos.dns = Iniciar-Hilo $LectorDns @($Dns, $Hilos, $LogDns)
+    }
+}
+
+function Cambiar-LogDns([bool]$activo) {
+    $l = Get-WinEvent -ListLog $LogDns -ErrorAction Stop
+    if ($activo) {
+        if (-not $Ajustes.dnsLogPrevio) { $Ajustes.dnsLogPrevio = if ($l.IsEnabled) { 'activo' } else { 'apagado' } }
+        if (-not $l.IsEnabled) { $l.IsEnabled = $true; $l.SaveChanges() }
+        $Ajustes.dnsLog = $true
+    } else {
+        $Hilos.dnsActivo = $false
+        if ($Ajustes.dnsLogPrevio -eq 'apagado' -and $l.IsEnabled) { $l.IsEnabled = $false; $l.SaveChanges() }
+        $Ajustes.dnsLog = $false; $Ajustes.dnsLogPrevio = $null
+    }
+    Guardar-Ajustes
+}
+
+function Proto-Puerto([string]$red, [string]$puerto) {
+    # Si sing-box no reconoció el protocolo, se nombra por el puerto (como hace Wireshark cuando no hay disector).
+    $p = [int]$puerto
+    if ($red -eq 'udp') {
+        switch ($p) { 53 { return 'dns' } 123 { return 'ntp' } 443 { return 'quic' } 3478 { return 'stun' } 19302 { return 'stun' } 5353 { return 'mdns' } 1900 { return 'ssdp' } 67 { return 'dhcp' } }
+        return 'udp'
+    }
+    switch ($p) { 443 { return 'tls' } 80 { return 'http' } 53 { return 'dns' } 22 { return 'ssh' } 3389 { return 'rdp' } 853 { return 'dot' } 993 { return 'imaps' } 587 { return 'smtp' } 5228 { return 'tls' } }
+    return 'tcp'
+}
+
+# Captura de paquetes con el capturador de Windows (pktmon). El archivo .pcapng se abre en Wireshark.
+$Pktmon = Join-Path $env:SystemRoot 'System32\pktmon.exe'
+$Captura = [hashtable]::Synchronized(@{ estado = 'apagada'; desde = $null; etl = (Join-Path $DirPrograma 'captura.etl'); error = ''; ultimo = ''; hilo = $null })
+$DirCapturas = Join-Path $Raiz 'capturas'
+$GuardarCaptura = {
+    param($Captura, [string]$pk, [string]$salida)
+    function Correr([string]$argumentos, [int]$ms) {
+        $psi = New-Object Diagnostics.ProcessStartInfo $pk; $psi.Arguments = $argumentos
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        $p = [Diagnostics.Process]::Start($psi); $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($ms)) { try { $p.Kill() } catch { }; return 'tiempo agotado' }
+        if ($p.ExitCode -ne 0) { return ("$($o.Result) $($e.Result)").Trim() }
+        return ''
+    }
+    try {
+        [void](Correr 'stop' 60000)
+        $err = Correr ('etl2pcap "' + $Captura.etl + '" --out "' + $salida + '"') 300000
+        if ($err -or -not (Test-Path -LiteralPath $salida)) { $Captura.error = "No se pudo convertir la captura. $err".Trim() } else { $Captura.ultimo = $salida; $Captura.error = '' }
+    } catch { $Captura.error = $_.Exception.Message }
+    finally { $Captura.estado = 'apagada' }
+}
+function Iniciar-Captura {
+    if ($Captura.estado -ne 'apagada') { return 'Ya hay una captura en curso.' }
+    if (-not (Test-Path $Pktmon)) { return 'Este Windows no tiene pktmon (llegó con Windows 10 versión 2004).' }
+    [void](Ejecutar $Pktmon @('stop') 15000)
+    [void](Ejecutar $Pktmon @('filter', 'remove') 15000)
+    $r = Ejecutar $Pktmon @('start', '--capture', '--comp', 'nics', '--pkt-size', '0', '--file-name', $Captura.etl, '--file-size', '300', '--log-mode', 'circular') 20000
+    if ($r.codigo -ne 0) { return "pktmon no arrancó: $($r.texto.Trim())" }
+    $Captura.estado = 'grabando'; $Captura.desde = Get-Date; $Captura.error = ''; $Captura.ultimo = ''
+    Escribir-Texto (Join-Path $DirDatos 'captura-activa.txt') '1'
+    Evento 'info' 'Captura de paquetes iniciada'
+    return $null
+}
+function Detener-Captura {
+    if ($Captura.estado -ne 'grabando') { return $null }
+    if (-not (Test-Path $DirCapturas)) { [void](New-Item -ItemType Directory -Force $DirCapturas) }
+    $salida = Join-Path $DirCapturas ('Captura ' + $Captura.desde.ToString('yyyy-MM-dd HH-mm-ss') + '.pcapng')
+    $Captura.estado = 'guardando'
+    Escribir-Texto (Join-Path $DirDatos 'captura-activa.txt') '0'
+    $Captura.hilo = Iniciar-Hilo $GuardarCaptura @($Captura, $Pktmon, $salida)
+    return $null
+}
+function Revisar-Captura {
+    if ($Captura.hilo -and $Captura.hilo.asinc.IsCompleted) {
+        try { [void]$Captura.hilo.ps.EndInvoke($Captura.hilo.asinc); $Captura.hilo.ps.Dispose() } catch { }
+        $Captura.hilo = $null
+        if ($Captura.error) { Evento 'error' $Captura.error } else { Evento 'info' "Captura guardada en $($Captura.ultimo)" }
+    }
+}
+function Estado-Captura {
+    $tam = 0; try { if ($Captura.estado -eq 'grabando' -and (Test-Path $Captura.etl)) { $tam = (Get-Item $Captura.etl).Length } } catch { }
+    $lista = @()
+    if (Test-Path $DirCapturas) {
+        $lista = @(Get-ChildItem $DirCapturas -Filter '*.pcapng' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 30 |
+            ForEach-Object { [ordered]@{ nombre = $_.Name; bytes = $_.Length; t = $_.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss') } })
+    }
+    return [ordered]@{ estado = $Captura.estado; desde = $(if ($Captura.desde) { $Captura.desde.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }); bytes = $tam
+        carpeta = $DirCapturas; error = $Captura.error; archivos = $lista }
+}
+
+function Lista-Protocolos([string]$rango = 'hoy') {
+    $pr = (Periodo $rango).protos
+    $act = @{}; if ((Dias-Rango $rango).hoy) { foreach ($c in $E.snap) { $act[$c.proto] = 1 + [int]$act[$c.proto] } }
+    return , @($pr.Keys | ForEach-Object { $x = $pr[$_]
+        [ordered]@{ proto = $_; n = [int]$x.n; activas = [int]$act[$_]; u = [double]$x.u; d = [double]$x.d } } | Sort-Object { - ($_.u + $_.d) })
+}
+function Lista-Conversaciones([string]$rango = 'hoy') {
+    $cv = (Periodo $rango).conv
+    return , @($cv.Keys | ForEach-Object { $x = $cv[$_]
+        [ordered]@{ proto = $x.p; ip = $x.ip; puerto = $x.pt; host = $x.h; apps = @($x.apps); n = [int]$x.n; u = [double]$x.u; d = [double]$x.d; desde = (Texto-T $x.t1); hasta = (Texto-T $x.t2) } } |
+        Sort-Object { - ($_.u + $_.d) } | Select-Object -First 1000)
+}
+function Lista-Extremos([string]$rango = 'hoy') {
+    $t = @{}
+    foreach ($x in @((Periodo $rango).conv.Values)) {
+        $e = $t[$x.ip]
+        if (-not $e) { $e = @{ ip = $x.ip; hosts = @(); apps = @(); puertos = @(); protos = @(); n = 0; u = 0.0; d = 0.0; hasta = '' }; $t[$x.ip] = $e }
+        $e.n += [int]$x.n; $e.u += [double]$x.u; $e.d += [double]$x.d
+        if ($x.h -and $x.h -ne $x.ip -and $e.hosts -notcontains $x.h -and $e.hosts.Count -lt 5) { $e.hosts += $x.h }
+        foreach ($a in @($x.apps)) { if ($e.apps -notcontains $a -and $e.apps.Count -lt 6) { $e.apps += $a } }
+        if ($e.puertos -notcontains $x.pt -and $e.puertos.Count -lt 8) { $e.puertos += $x.pt }
+        if ($e.protos -notcontains $x.p) { $e.protos += $x.p }
+        $t2 = Texto-T $x.t2; if ($t2 -gt $e.hasta) { $e.hasta = $t2 }
+    }
+    return , @($t.Values | Sort-Object { - ($_.u + $_.d) } | Select-Object -First 1000)
+}
+function Grafica-Apps {
+    # Descarga y subida por segundo de cada aplicación en los últimos 5 minutos (hasta 40, de mayor a menor).
+    $s = @($E.serieApps.ToArray())
+    $tot = @{}; foreach ($p in $s) { foreach ($k in $p.a.Keys) { $v = $p.a[$k]; $t = $tot[$k]; if (-not $t) { $t = @(0.0, 0.0); $tot[$k] = $t }; $t[0] += [double]$v[0]; $t[1] += [double]$v[1] } }
+    $top = @($tot.Keys | Sort-Object { - ($tot[$_][0] + $tot[$_][1]) } | Select-Object -First 40)
+    return [ordered]@{ t = @($s | ForEach-Object { $_.t }); apps = @($top | ForEach-Object { $k = $_
+        [ordered]@{ app = $k; d = $tot[$k][0]; u = $tot[$k][1]
+            sd = @($s | ForEach-Object { $v = $_.a[$k]; if ($v) { [math]::Round([double]$v[0] / [math]::Max(0.2, $_.dt)) } else { 0 } })
+            su = @($s | ForEach-Object { $v = $_.a[$k]; if ($v) { [math]::Round([double]$v[1] / [math]::Max(0.2, $_.dt)) } else { 0 } }) } }) }
+}
+function Grafica-Periodo([string]$rango) {
+    # Un día: tráfico por hora de cada aplicación. Varios días: tráfico de cada día con los totales guardados.
+    $p = Dias-Rango $rango; $hoy = (Get-Date).ToString('yyyy-MM-dd')
+    $dias = @($p.pasadas) + $(if ($p.hoy) { @($hoy) } else { @() })
+    if ($dias.Count -le 1 -and $rango -notin @('7d', '30d', 'todo')) {
+        $f = if ($p.hoy) { Asegurar-Dia; $Datos.dia } else { Pasado $p.pasadas }
+        $fecha = if ($dias.Count) { $dias[0] } else { $rango }
+        if (-not $f) { return [ordered]@{ modo = 'hora'; fecha = $fecha; t = @(); apps = @(); cargando = [int]$E.cargando } }
+        $hs = $f.horas; $nh = if ($p.hoy) { (Get-Date).Hour + 1 } else { 24 }
+        $tot = @{}; foreach ($k in @($hs.Keys)) { $v = $hs[$k]; $a = 0.0; $b = 0.0; for ($i = 0; $i -lt 24; $i++) { $a += $v[2 * $i]; $b += $v[2 * $i + 1] }; $tot[$k] = @($a, $b) }
+        $top = @($tot.Keys | Sort-Object { - ($tot[$_][0] + $tot[$_][1]) } | Select-Object -First 40)
+        $th = 0.0; foreach ($v in $tot.Values) { $th += $v[0] + $v[1] }
+        $ta = 0.0; foreach ($o in @($f.apps.Values)) { $ta += [double]$o.u + [double]$o.d }
+        return [ordered]@{ modo = 'hora'; fecha = $fecha; sinDetalle = ($th -le 0 -and $ta -gt 0); parcial = ($th -gt 0 -and $th -lt 0.9 * $ta); cargando = 0
+            t = @(0..($nh - 1) | ForEach-Object { '{0:D2}:00' -f $_ })
+            apps = @($top | ForEach-Object { $k = $_; $v = $hs[$k]
+                [ordered]@{ app = $k; d = $tot[$k][0]; u = $tot[$k][1]; sd = @(0..($nh - 1) | ForEach-Object { $v[2 * $_] }); su = @(0..($nh - 1) | ForEach-Object { $v[2 * $_ + 1] }) } }) }
+    }
+    $porDia = @{}; $falta = New-Object Collections.ArrayList
+    foreach ($f in $dias) {
+        if ($f -eq $hoy) { Asegurar-Dia; $porDia[$f] = Resumir-Dia $Datos.dia }
+        elseif ($Resumen.ContainsKey($f)) { $porDia[$f] = $Resumen[$f] }
+        else { [void]$falta.Add($f) }
+    }
+    if ($falta.Count) { Pedir-Lectura 'resumen' $false ([string[]]$falta.ToArray()) }
+    $tot = @{}
+    foreach ($f in $dias) {
+        $r = $porDia[$f]; if (-not $r -or $r.apps -isnot [hashtable]) { continue }
+        foreach ($k in @($r.apps.Keys)) { $v = @($r.apps[$k]); $t = $tot[$k]; if (-not $t) { $t = @(0.0, 0.0); $tot[$k] = $t }; $t[0] += [double]$v[0]; $t[1] += [double]$v[1] }
+    }
+    $top = @($tot.Keys | Sort-Object { - ($tot[$_][0] + $tot[$_][1]) } | Select-Object -First 40)
+    $serie = { param($k, $i) @($dias | ForEach-Object { $r = $porDia[$_]; if ($r -and $r.apps -is [hashtable] -and $null -ne $r.apps[$k]) { [double]@($r.apps[$k])[$i] } else { 0 } }) }
+    return [ordered]@{ modo = 'dia'; t = $dias; cargando = $falta.Count
+        apps = @($top | ForEach-Object { [ordered]@{ app = $_; d = $tot[$_][0]; u = $tot[$_][1]; sd = (& $serie $_ 0); su = (& $serie $_ 1) } }) }
+}
+function Protocolos-Por-App {
+    # Para soporte: qué aplicaciones usan cada protocolo hoy (MB y conversaciones), las 6 mayores por protocolo.
+    $t = @{}
+    foreach ($x in $Datos.dia.conv.Values) {
+        $p = [string]$x.p; if (-not $t[$p]) { $t[$p] = @{} }
+        $mb = ([double]$x.u + [double]$x.d) / 1048576; $apps = @($x.apps); if (-not $apps.Count) { $apps = @('?') }
+        foreach ($a in $apps) { if (-not $t[$p][$a]) { $t[$p][$a] = @{ mb = 0.0; conv = 0 } }; $t[$p][$a].mb += $mb / $apps.Count; $t[$p][$a].conv++ }
+    }
+    $o = [ordered]@{}
+    foreach ($p in $t.Keys) { $o[$p] = @($t[$p].Keys | Sort-Object { - $t[$p][$_].mb } | Select-Object -First 6 | ForEach-Object { "$_ $([math]::Round($t[$p][$_].mb, 1)) MB · $($t[$p][$_].conv) conv" }) }
+    return $o
+}
+function Lista-Dns([string]$q) {
+    $l = @($Dns.ToArray()); [array]::Reverse($l)
+    return [ordered]@{ activo = [bool]$Ajustes.dnsLog; error = $Hilos.dnsError; lista = @($l | Select-Object -First 1500) }
+}
+
+# ======================= Exposición del PC =======================
+function Expuesto {
+    # Puertos de este PC abiertos a la red y equipos conectados a ellos, leídos con netstat (no depende del idioma de Windows).
+    if ($E.expuesto -and ((Get-Date) - $E.expT).TotalSeconds -lt 4) { return $E.expuesto }
+    $nom = @{}; foreach ($p in Get-Process) { $nom[[int]$p.Id] = $p.ProcessName }
+    $prog = { param([int]$id) if ($id -le 4) { 'Sistema' } elseif ($nom.ContainsKey($id)) { $nom[$id] } else { "PID $id" } }
+    $local = { param([string]$a) $a -match '^(127\.|::1$|fe80:)' }
+    $r = Ejecutar (Join-Path $env:SystemRoot 'System32\NETSTAT.EXE') @('-ano') 8000
+    $tcp = New-Object Collections.ArrayList; $con = New-Object Collections.ArrayList; $udp = New-Object Collections.ArrayList
+    foreach ($l in ($r.texto -split "`r?`n")) {
+        if ($l -notmatch '^\s*(TCP|UDP)\s+(\S+):(\d+)\s+(\S+)\s+(?:\S+\s+)?(\d+)\s*$') { continue }
+        $x = @{ proto = $Matches[1]; dir = ($Matches[2] -replace '^\[|\]$', '' -replace '%\d+$', ''); puerto = [int]$Matches[3]; remoto = $Matches[4]; pid = [int]$Matches[5] }
+        if (& $local $x.dir) { continue }
+        if ($x.proto -eq 'UDP') { [void]$udp.Add($x) }
+        elseif ($x.remoto -match ':0$') { [void]$tcp.Add($x) }
+        else { [void]$con.Add($x) }
+    }
+    $escucha = @{}; foreach ($t in $tcp) { $escucha[$t.puerto] = $true }
+    $abiertos = @(@($tcp) + @($udp) | Group-Object { "$($_.proto)|$($_.puerto)" } | ForEach-Object { $g = $_.Group
+        [ordered]@{ proto = $g[0].proto; dir = (@($g | ForEach-Object { if ($_.dir -in @('0.0.0.0', '::')) { 'todas las redes' } else { $_.dir } } | Select-Object -Unique) -join ', ')
+                    puerto = $g[0].puerto; programa = (& $prog $g[0].pid) } } | Sort-Object { $_.proto }, { $_.puerto } | Select-Object -First 300)
+    $entrantes = @($con | Where-Object { $escucha.ContainsKey($_.puerto) -and $_.pid -gt 0 -and -not ($_.remoto -match '^(127\.|\[::1\])') } |
+        ForEach-Object { [ordered]@{ desde = $_.remoto; puerto = $_.puerto; programa = (& $prog $_.pid) } } | Select-Object -First 200)
+    if (-not $E.fw -or ((Get-Date) - $E.fwT).TotalSeconds -gt 60) {
+        $E.fw = @(); $E.fwT = Get-Date
+        try { $E.fw = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object { [ordered]@{ perfil = [string]$_.Name; activo = ([string]$_.Enabled -eq 'True') } }) } catch { }
+    }
+    $E.expuesto = [ordered]@{ abiertos = $abiertos; entrantes = $entrantes; cortafuegos = @($E.fw); tunel = ($S.fase -eq 'conectado' -and $Proc.modo -eq 'celular') }
+    $E.expT = Get-Date
+    return $E.expuesto
+}
+
+# ======================= Máquina de estados =======================
+function Arq([string]$abi) {
+    if ($abi -like 'arm64*') { return 'arm64' }
+    if ($abi -like 'armeabi*') { return 'arm' }
+    throw "Este celular usa la arquitectura «$abi», que TetherLibre no soporta."
+}
+
+function Monitor {
+    # Monitoreo con la red normal del PC mientras los datos del celular están apagados.
+    if (-not $Ajustes.monitoreo) { return }
+    if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'monitor') { return }
+    if ((Get-Date) -lt $E.monitorEspera) { return }
+    if ($Proc.modo -eq 'monitor' -and $Proc.pc -and $Proc.pc.HasExited -and ((Get-Date) - $Proc.inicioPc).TotalSeconds -lt 15) {
+        Evento 'error' "El monitoreo de red se cerró al arrancar; se reintenta en 30 s. $(Ultimas 'pc-errores.log')"
+        $Proc.pc = $null; $E.monitorEspera = (Get-Date).AddSeconds(30); return
+    }
+    if (-not (Verificar-Paquete 'win')) {
+        $Seg.integridad = 'falta o cambió sing-box para Windows'
+        Evento 'error' 'No se inicia el monitoreo: sing-box para Windows falta o cambió. Vuelve a descomprimir TetherLibre.'
+        $E.monitorEspera = (Get-Date).AddMinutes(5); return
+    }
+    if ($Seg.integridad -eq 'sin revisar') { $Seg.integridad = 'verificada' }
+    Detener-PC
+    Iniciar-PC 'monitor'
+    Evento 'info' "Monitoreo de red activo ($(Red-Actual))"
+}
+
+function Paso {
+    if (-not $S.quiere) {
+        if ($S.fase -ne 'detenido' -and $S.fase -ne 'error') { Detener-Todo; Fase 'detenido' 'Datos del celular apagados'; Evento 'info' 'Datos del celular apagados' }
+        Monitor
+        return
+    }
+    switch ($S.fase) {
+        'detenido' {
+            $Ses.usuario = Aleatorio 12; $Ses.clave = Aleatorio 24
+            $script:PuertoCanal = Get-Random -Minimum 20000 -Maximum 60000
+            $T.celU = 0.0; $T.celD = 0.0
+            Evento 'info' 'Datos del celular solicitados'
+            Fase 'instalando' 'Verificando los programas'
+        }
+        'error' { if ($Proc.modo -ne 'celular') { Monitor }; if ((Get-Date) -ge $S.reintento) { Fase 'instalando' 'Reintentando' } }
+        'instalando' {
+            if (-not (Asegurar-Paquete 'adb')) { return }
+            if (-not (Asegurar-Paquete 'win')) { return }
+            $Seg.integridad = 'verificada'
+            Iniciar-ServidorAdb
+            Fase 'esperando' 'Buscando el celular'; $S.capturaCel = $false
+        }
+        { $_ -eq 'esperando' -or $_ -eq 'reconectando' } {
+            $r = Buscar-Celular
+            if (-not $r.serial) { $S.mensaje = $r.aviso; return }
+            $S.prefijo = @('-s', $r.serial); $S.serial = $r.serial
+            Leer-InfoCelular
+            if (-not $S.cel.abi) { $S.mensaje = 'Leyendo el celular'; return }
+            $S.arq = Arq $S.cel.abi
+            $S.proxInfo = (Get-Date).AddSeconds(20)
+            Fase 'motor' "Preparando $($S.cel.marca) $($S.cel.modelo)"
+        }
+        'motor' {
+            if (-not (Asegurar-Paquete $S.arq)) { return }
+            $bin = Join-Path $DirBin "android-$($S.arq)\sing-box"
+            $md5 = (Get-FileHash $bin -Algorithm MD5).Hash.ToLower()
+            $r = Adb @('shell', "md5sum $DirCel/$ExeCel 2>/dev/null")
+            if ((($r.texto.Trim()) -split '\s+')[0] -ne $md5) {
+                [void](Adb @('shell', "mkdir -p $DirCel; chmod 700 $DirCel"))
+                $argumentos = "$($S.prefijo -join ' ') push `"$bin`" $DirCel/$ExeCel"
+                $Proc.push = Start-Process -FilePath $AdbExe -ArgumentList $argumentos -NoNewWindow -PassThru `
+                    -RedirectStandardOutput (Join-Path $DirLog 'copia.log') -RedirectStandardError (Join-Path $DirLog 'copia-errores.log')
+                $null = $Proc.push.Handle; Unir-Grupo $Proc.push
+                Fase 'copiando' 'Copiando el motor al celular'
+            } else { Abrir-Canal }
+        }
+        'copiando' {
+            if (-not $Proc.push.HasExited) { return }
+            if ($Proc.push.ExitCode -ne 0) { throw "No se pudo copiar el motor al celular. $(Ultimas 'copia-errores.log')" }
+            $Proc.push = $null
+            Abrir-Canal
+        }
+        'canal' {
+            if (Probar-Canal) {
+                if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'celular') { Conectado }
+                else { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Pasando el PC a los datos del celular' }
+                return
+            }
+            if ($Proc.cel.HasExited) { throw "El motor del celular se cerró. $(Ultimas 'celular-errores.log')" }
+            if (((Get-Date) - $S.cambio).TotalSeconds -gt 25) { throw 'El celular no abrió el canal a tiempo.' }
+        }
+        'iniciando' {
+            if ($Proc.pc.HasExited) { throw "La conexión del PC no arrancó. $(Ultimas 'pc-errores.log')" }
+            $ok = $false
+            try { [void](Clash 'GET' '/version'); $ok = $true } catch { }
+            if ($ok) { Conectado; return }
+            if (((Get-Date) - $S.cambio).TotalSeconds -gt 20) { throw 'La conexión del PC no respondió a tiempo.' }
+        }
+        'conectado' {
+            if (-not $Proc.pc -or $Proc.pc.HasExited) { Evento 'aviso' "La conexión del PC se cerró; se reinicia. $(Ultimas 'pc-errores.log')"; Iniciar-PC 'celular'; Fase 'iniciando' 'Reiniciando la conexión del PC'; return }
+            if (-not $Proc.cel -or $Proc.cel.HasExited) { Evento 'aviso' 'Se perdió el canal con el celular'; Fase 'reconectando' 'Esperando al celular (el tráfico queda retenido)'; return }
+            if ((Get-Date) -ge $S.proxInfo) { Leer-InfoCelular; $S.proxInfo = (Get-Date).AddSeconds(20) }
+        }
+    }
+}
+
+function Conectado {
+    if (-not $S.desde) { $S.desde = Get-Date }
+    try { Guardar-IdentidadAdb } catch { }
+    Fase 'conectado' 'Conectado'
+    if (-not $S.capturaCel) { $S.capturaCel = $true; Captura-Celular }
+    Evento 'info' "Conectado por $($S.cel.marca) $($S.cel.modelo) · $($S.cel.operador) $($S.cel.red)"
+}
+
+function Resumen-Trafico {
+    # Cifras de consumo para soporte: conexiones abiertas, totales de hoy y las 5 apps que más consumen.
+    try {
+        $tot = Total-Hoy; $mb = 1048576
+        $top = @($Datos.dia.apps.Keys | Sort-Object { - ([double]$Datos.dia.apps[$_].u + [double]$Datos.dia.apps[$_].d) } | Select-Object -First 5 |
+            ForEach-Object { [ordered]@{ app = $_; mb = [math]::Round(([double]$Datos.dia.apps[$_].u + [double]$Datos.dia.apps[$_].d) / $mb, 2) } })
+        return [ordered]@{ conexionesAbiertas = $(if ($E.snap) { @($E.snap).Count } else { 0 }); hoySubidaMB = [math]::Round($tot.u / $mb, 2); hoyBajadaMB = [math]::Round($tot.d / $mb, 2)
+            appsHoy = $Datos.dia.apps.Count; destinosHoy = $Datos.dia.hosts.Count; masConsumo = $top }
+    } catch { return [ordered]@{ error = $_.Exception.Message } }
+}
+
+function Escribir-Diagnostico {
+    # Estado legible para soporte en la carpeta del programa (sin claves, tokens ni seriales).
+    try {
+        $c = $S.cel
+        $d = [ordered]@{
+            t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); versionApp = $VersionApp; revision = $RevServidor; carpeta = $Raiz
+            fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere; modo = $Proc.modo; red = $E.red
+            procesos = [ordered]@{ pc = [bool]($Proc.pc -and -not $Proc.pc.HasExited); celular = [bool]($Proc.cel -and -not $Proc.cel.HasExited) }
+            celular = [ordered]@{ marca = $c.marca; modelo = $c.modelo; android = $c.android; abi = $c.abi; operador = $c.operador; red = $c.red; senal = $c.senal; anclaje = $c.anclaje; wifi = $c.wifi }
+            seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos }
+            ajustes = [ordered]@{ monitoreo = $Ajustes.monitoreo; discreto = $Ajustes.discreto; dns = $Ajustes.dns; bloqueadas = @($Ajustes.bloqueadas) }
+            trafico = (Resumen-Trafico)
+            pings = @(Resumen-Pings)
+            analisis = [ordered]@{ protocolosLeidos = [bool]$Hilos.protosVivo; protosEnMemoria = $Protos.Count; conexionesConProtocolo = $E.connProto.Count
+                protocolosHoy = @($Datos.dia.protos.Keys); conversacionesHoy = $Datos.dia.conv.Count; dnsActivo = [bool]$Ajustes.dnsLog; dnsConsultas = $Dns.Count; dnsError = $Hilos.dnsError
+                captura = $Captura.estado; capturaError = $Captura.error; porProtocolo = (Protocolos-Por-App)
+                bittorrent = @($Datos.dia.conv.Values | Where-Object { $_.p -eq 'bittorrent' } | Sort-Object { - ([double]$_.u + [double]$_.d) } | Select-Object -First 8 |
+                    ForEach-Object { "$($_.ip):$($_.pt) $([math]::Round(([double]$_.u + [double]$_.d) / 1048576, 1)) MB $(@($_.apps) -join ',') $($_.t1)→$($_.t2)" })
+                sinIdentificar = @($E.snap | Where-Object { $_.app -eq 'Sin identificar' } | Select-Object -First 12 |
+                    ForEach-Object { "$($_.red) $($_.ip):$($_.puerto) origen $($_.origen) $($_.proto) $([math]::Round(($_.u + $_.d) / 1048576, 2)) MB" })
+                puertosConocidos = $E.tablaPuertos.Count }
+            historial = [ordered]@{ diasResumidos = $Resumen.Count; diasGuardados = @($Historial.fechas).Count; enCola = $Historial.cola.Count; leyendo = [string]$Historial.actual; sumados = @($Historial.orden) }
+            redes = @($Redes.lista | ForEach-Object { [ordered]@{ nombre = $_.nombre; tipo = $_.tipo; red = $_.red; conectividad = $_.conectividad; principal = $_.principal; ipv4 = $_.ipv4; puerta = $_.puerta; metrica = $_.metrica; wifi = $_.wifi } }); redesError = $Redes.error
+            ultimoError = $E.ultimoError
+            logs = [ordered]@{ pc = (Ultimas 'pc-errores.log' 15); celular = (Ultimas 'celular-errores.log' 15); copia = (Ultimas 'copia-errores.log' 8) }
+            eventos = @($Eventos | Select-Object -Last 150)
+        }
+        Escribir-Texto (Join-Path $DirDiag 'estado.json') (ConvertTo-Json -InputObject $d -Depth 6)
+    } catch { }
+}
+
+function Detener-LadoCelular {
+    try { Detener-Celular } catch { }
+    foreach ($k in @('cel', 'push')) { if ($Proc[$k] -and -not $Proc[$k].HasExited) { try { Stop-Process -Id $Proc[$k].Id -Force } catch { } }; $Proc[$k] = $null }
+}
+
+function Error-Fase([string]$msg) {
+    # Solo se reinicia el lado del celular: el monitoreo sigue, y con los datos del celular el tráfico queda retenido.
+    Evento 'error' $msg
+    Detener-LadoCelular
+    Fase 'error' $msg
+    $S.reintento = (Get-Date).AddSeconds(6)
+}
+
+# ======================= Servidor HTTP =======================
+$Estaticos = @{
+    '/'        = @{ archivo = 'index.html'; tipo = 'text/html; charset=utf-8' }
+    '/app.js'  = @{ archivo = 'app.js'; tipo = 'text/javascript; charset=utf-8' }
+    '/app.css' = @{ archivo = 'app.css'; tipo = 'text/css; charset=utf-8' }
+}
+foreach ($k in @($Estaticos.Keys)) { $Estaticos[$k].bytes = [IO.File]::ReadAllBytes((Join-Path $DirUI $Estaticos[$k].archivo)) }
+
+function Responder($ctx, [int]$codigo, [string]$tipo, [byte[]]$cuerpo) {
+    $r = $ctx.Response
+    $r.StatusCode = $codigo
+    $r.ContentType = $tipo
+    $r.Headers['Content-Security-Policy'] = "default-src 'none'; script-src 'self'; style-src 'self'; font-src data:; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    $r.Headers['X-Content-Type-Options'] = 'nosniff'
+    $r.Headers['X-Frame-Options'] = 'DENY'
+    $r.Headers['Cache-Control'] = 'no-store'
+    $r.Headers['Referrer-Policy'] = 'no-referrer'
+    $r.Headers['Cache-Control'] = 'no-store'
+    $r.Headers['Cross-Origin-Opener-Policy'] = 'same-origin'
+    $r.Headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+    $r.ContentLength64 = $cuerpo.Length
+    $r.OutputStream.Write($cuerpo, 0, $cuerpo.Length)
+    $r.OutputStream.Close()
+}
+
+function Json($ctx, $obj, [int]$codigo = 200) {
+    Responder $ctx $codigo 'application/json; charset=utf-8' ($Utf8.GetBytes((ConvertTo-Json -InputObject $obj -Depth 8 -Compress)))
+}
+
+function Rechazar($ctx, [int]$codigo, [string]$motivo) {
+    $Seg.rechazos++
+    $ahora = Get-Date
+    while ($Seg.avisos.Count -gt 0 -and ($ahora - $Seg.avisos[0]).TotalSeconds -gt 60) { $Seg.avisos.RemoveAt(0) }
+    if ($Seg.avisos.Count -lt 30) { [void]$Seg.avisos.Add($ahora); Evento 'seguridad' "Petición rechazada: $motivo" }
+    Json $ctx @{ error = 'rechazada' } $codigo
+}
+
+function Fallo-Clave($ctx) {
+    $ahora = Get-Date
+    [void]$Seg.fallos.Add($ahora)
+    while ($Seg.fallos.Count -gt 0 -and ($ahora - $Seg.fallos[0]).TotalSeconds -gt 60) { $Seg.fallos.RemoveAt(0) }
+    Rechazar $ctx 401 'clave de sesión incorrecta o ausente'
+    if ($Seg.fallos.Count -ge 20) {
+        $Seg.bloqueo = $ahora.AddMinutes(2); $Seg.fallos.Clear()
+        Evento 'seguridad' 'Demasiados intentos con clave incorrecta: la API queda cerrada 2 minutos.'
+    }
+}
+
+function Hmac([string]$clave, [string]$texto) {
+    $h = New-Object Security.Cryptography.HMACSHA256 (, $Utf8.GetBytes($clave))
+    $b = $h.ComputeHash($Utf8.GetBytes($texto)); $h.Dispose()
+    return [Convert]::ToBase64String($b).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+# ======================= Inicio con Windows y actualizaciones =======================
+$ExeApp = Join-Path $Raiz 'TetherLibre.exe'
+$NombreTarea = 'TetherLibre'
+function Estado-Inicio {
+    $t = $null; try { $t = Get-ScheduledTask -TaskName $NombreTarea -ErrorAction Stop } catch { }
+    $reg = $null; try { $reg = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $NombreTarea -ErrorAction Stop).$NombreTarea } catch { }
+    $ruta = if ($t) { [string]$t.Actions[0].Execute } elseif ($reg) { ([string]$reg -replace '^"([^"]+)".*$', '$1') } else { '' }
+    return [ordered]@{ activo = [bool]($t -or $reg); modo = $(if ($t) { 'tarea' } elseif ($reg) { 'registro' } else { '' }); ruta = $ruta
+        esta = ($ruta -and [string]::Equals($ruta, $ExeApp, [StringComparison]::OrdinalIgnoreCase)); blindada = ($Seg.carpeta -eq 'blindada') }
+}
+function Cambiar-Inicio([bool]$activo) {
+    try { Unregister-ScheduledTask -TaskName $NombreTarea -Confirm:$false -ErrorAction Stop } catch { }
+    try { Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $NombreTarea -ErrorAction Stop } catch { }
+    if (-not $activo) { Evento 'info' 'TetherLibre ya no se abre al iniciar Windows'; return }
+    if ($Seg.carpeta -eq 'blindada') {
+        # Carpeta blindada: tarea programada con permisos de administrador, así Windows no pide permiso cada vez.
+        $yo = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $accion = New-ScheduledTaskAction -Execute $ExeApp -Argument '--bandeja' -WorkingDirectory $Raiz
+        $disparo = New-ScheduledTaskTrigger -AtLogOn -User $yo; $disparo.Delay = 'PT15S'
+        $quien = New-ScheduledTaskPrincipal -UserId $yo -LogonType Interactive -RunLevel Highest
+        $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
+        Register-ScheduledTask -TaskName $NombreTarea -Action $accion -Trigger $disparo -Principal $quien -Settings $ajustes -Description 'Abre TetherLibre junto al reloj al iniciar sesión.' -ErrorAction Stop | Out-Null
+        Evento 'info' 'TetherLibre se abrirá al iniciar Windows (sin pedir permiso)'
+    } else {
+        # Carpeta sin blindar: no se le da permiso de administrador automático; Windows lo pedirá al iniciar.
+        Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $NombreTarea -Value ('"' + $ExeApp + '" --bandeja') -ErrorAction Stop
+        Evento 'info' 'TetherLibre se abrirá al iniciar Windows (pedirá permiso de administrador)'
+    }
+}
+
+# Actualizaciones: con la carpeta blindada nadie más que un administrador puede cambiar el programa. Los archivos
+# nuevos se dejan en «actualizacion» (la única subcarpeta que el usuario puede escribir) y solo se instalan cuando
+# el usuario pulsa «Aplicar» en el panel.
+$DirActualizacion = Join-Path $Raiz 'actualizacion'
+$Actualizables = @('TetherLibre.exe', 'scripts\servidor.ps1', 'ui\index.html', 'ui\app.js', 'ui\app.css', 'LEEME.txt')
+function Preparar-Actualizacion {
+    [void][IO.Directory]::CreateDirectory($DirActualizacion)
+    foreach ($sub in @('scripts', 'ui')) { [void][IO.Directory]::CreateDirectory((Join-Path $DirActualizacion $sub)) }
+    if ($Seg.carpeta -ne 'blindada') { return }
+    $yo = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [IO.Directory]::GetAccessControl($DirActualizacion)
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($yo, 'Modify', [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    [IO.Directory]::SetAccessControl($DirActualizacion, $acl)
+}
+function Huella-Archivo([string]$ruta) {
+    try { $md5 = [Security.Cryptography.MD5]::Create(); try { return [BitConverter]::ToString($md5.ComputeHash([IO.File]::ReadAllBytes($ruta))) } finally { $md5.Dispose() } } catch { return '' }
+}
+function Pendientes {
+    $l = New-Object Collections.ArrayList
+    foreach ($rel in $Actualizables) {
+        $n = Join-Path $DirActualizacion $rel
+        if (-not (Test-Path -LiteralPath $n)) { continue }
+        if ((Huella-Archivo $n) -ne (Huella-Archivo (Join-Path $Raiz $rel))) { [void]$l.Add([ordered]@{ archivo = $rel; bytes = (Get-Item -LiteralPath $n).Length; t = (Get-Item -LiteralPath $n).LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss') }) }
+    }
+    return $l.ToArray()
+}
+# Confirmación en un cuadro del motor elevado: otro programa del usuario no puede pulsarlo (Windows lo impide), así que
+# nada se instala sin que la persona lo acepte con el ratón o el teclado.
+$Confirmar = {
+    param($Conf, [string]$texto)
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $Conf.respuesta = [string][System.Windows.Forms.MessageBox]::Show($texto, 'TetherLibre · actualización', 'YesNo', 'Question', 'Button2', 'DefaultDesktopOnly')
+    } catch { $Conf.respuesta = 'Error' }
+}
+function Pedir-Actualizacion {
+    if ($E.confirmacion) { return 'Ya hay un cuadro de confirmación abierto: búscalo en la pantalla.' }
+    $p = @(Pendientes)
+    if (-not $p.Count) { return 'No hay archivos nuevos para instalar.' }
+    $exe = @($p | Where-Object { $_.archivo -eq 'TetherLibre.exe' }).Count -gt 0
+    $motor = @($p | Where-Object { $_.archivo -eq 'scripts\servidor.ps1' }).Count -gt 0
+    if ($motor -and -not $exe) {
+        # Motor y ventana deben tener la misma versión: un motor de otra versión sin su ventana no arrancaría.
+        $v = ''; try { if ([IO.File]::ReadAllText((Join-Path $DirActualizacion 'scripts\servidor.ps1')) -match "\`$VersionApp = '([0-9.]+)'") { $v = $Matches[1] } } catch { }
+        if ($v -ne $VersionApp) { return "La actualización trae un motor de la versión $v sin su TetherLibre.exe: falta ese archivo." }
+    }
+    $lista = (@($p | ForEach-Object { "- $($_.archivo)  ($([math]::Max(1, [math]::Round($_.bytes / 1024))) KB, $(([string]$_.t).Replace('T', ' ')))" })) -join "`n"
+    $conf = [hashtable]::Synchronized(@{ respuesta = $null; huellas = @{} })
+    foreach ($x in $p) { $conf.huellas[$x.archivo] = Huella-Archivo (Join-Path $DirActualizacion $x.archivo) }
+    $conf.hilo = Iniciar-Hilo $Confirmar @($conf, "¿Instalar estos archivos nuevos en TetherLibre?`n`n$lista`n`nAcepta solo si tú pediste esta actualización.")
+    $E.confirmacion = $conf
+    Evento 'info' 'Se pidió confirmar una actualización'
+    return $null
+}
+function Revisar-Confirmacion {
+    $c = $E.confirmacion
+    if (-not $c -or -not $c.respuesta) { return }
+    try { [void]$c.hilo.ps.EndInvoke($c.hilo.asinc); $c.hilo.ps.Dispose() } catch { }
+    $E.confirmacion = $null
+    if ($c.respuesta -ne 'Yes') { Evento 'info' 'Actualización cancelada'; return }
+    try { $e = Aplicar-Actualizacion $c.huellas; if ($e) { Evento 'error' $e } } catch { Evento 'error' "No se pudo instalar la actualización: $($_.Exception.Message)" }
+}
+function Aplicar-Actualizacion($huellas) {
+    $p = @(Pendientes)
+    if (-not $p.Count) { return 'No hay archivos nuevos para instalar.' }
+    # Se instala exactamente lo que se aceptó: si un archivo cambió después del cuadro, no se instala nada.
+    foreach ($x in $p) { if ($huellas[$x.archivo] -ne (Huella-Archivo (Join-Path $DirActualizacion $x.archivo))) { return 'Los archivos cambiaron después de aceptar: no se instaló nada.' } }
+    if (@($p | Where-Object { -not $huellas.ContainsKey($_.archivo) }).Count) { return 'Aparecieron archivos que no se aceptaron: no se instaló nada.' }
+    $exe = $false; $motor = $false
+    foreach ($x in $p) {
+        $destino = Join-Path $Raiz $x.archivo
+        if ($x.archivo -eq 'TetherLibre.exe') {
+            # Un .exe abierto no se puede sobrescribir, pero sí cambiar de nombre; la copia anterior se guarda en ProgramData.
+            $viejo = Join-Path $Raiz 'TetherLibre.anterior.exe'
+            if (Test-Path -LiteralPath $viejo) {
+                $dirAnt = Join-Path $DirPrograma 'anteriores'; [void][IO.Directory]::CreateDirectory($dirAnt)
+                Move-Item -LiteralPath $viejo -Destination (Join-Path $dirAnt ('TetherLibre ' + (Get-Date).ToString('yyyy-MM-dd HH-mm-ss') + '.exe')) -Force -ErrorAction Stop
+            }
+            if (Test-Path -LiteralPath $destino) { Rename-Item -LiteralPath $destino -NewName 'TetherLibre.anterior.exe' -ErrorAction Stop }
+            $exe = $true
+        }
+        Copy-Item -LiteralPath (Join-Path $DirActualizacion $x.archivo) -Destination $destino -Force -ErrorAction Stop
+        if ($x.archivo -eq 'scripts\servidor.ps1') { $motor = $true }
+    }
+    Evento 'info' "Actualización instalada: $(@($p | ForEach-Object { $_.archivo }) -join ', ')"
+    # Ventana nueva: el panel le pide a la ventana que se vuelva a abrir sola (el motor elevado nunca abre la ventana).
+    # Motor nuevo: este motor abre el nuevo con la misma sesión y se cierra, sin volver a pedir permiso de administrador.
+    if ($exe) { $E.reabrir = $true }
+    if ($motor) { $E.relanzar = $true; $E.salir = $true }
+    Guardar-Reinicio
+    return $null
+}
+
+# ======================= Actualizaciones en caliente =======================
+# Si cambian los archivos de la interfaz, se vuelven a cargar y el panel se recarga solo. Si cambia este motor, el panel
+# ofrece reiniciarlo; los datos del celular se retoman solos después del reinicio.
+function Marcas-UI { return ((@('index.html', 'app.js', 'app.css') | ForEach-Object { try { [IO.File]::GetLastWriteTimeUtc((Join-Path $DirUI $_)).Ticks } catch { 0 } }) -join '.') }
+function Marca-Motor { try { return [IO.File]::GetLastWriteTimeUtc($PSCommandPath).Ticks } catch { return 0 } }
+function Revisar-Archivos {
+    if ((Get-Date) -lt $E.revArchivos) { return }
+    $E.revArchivos = (Get-Date).AddSeconds(4)
+    $ui = Marcas-UI
+    if ($ui -ne $E.marcaUI) {
+        try {
+            $nuevos = @{}; foreach ($k in @($Estaticos.Keys)) { $nuevos[$k] = [IO.File]::ReadAllBytes((Join-Path $DirUI $Estaticos[$k].archivo)) }
+            foreach ($k in $nuevos.Keys) { $Estaticos[$k].bytes = $nuevos[$k] }
+            $E.marcaUI = $ui; Evento 'info' 'Se cargó una versión nueva de la interfaz'
+        } catch { }
+    }
+    try { $E.pendientes = @(Pendientes) } catch { $E.pendientes = @() }
+    if (-not $E.inicioT -or ((Get-Date) - $E.inicioT).TotalSeconds -gt 30) { try { $E.inicio = Estado-Inicio } catch { }; $E.inicioT = Get-Date }
+    if (-not $E.motorNuevo -and (Marca-Motor) -ne $E.marcaMotor) { $E.motorNuevo = $true; Evento 'info' 'Hay una versión nueva del motor: se aplica al reiniciarlo' }
+}
+function Guardar-Reinicio { Escribir-Texto (Join-Path $DirDatos 'reinicio.json') (ConvertTo-Json -Compress -InputObject @{ quiere = [bool]$S.quiere; reabrir = [bool]$E.reabrir; t = (Get-Date).ToString('o') }) }
+function Leer-Reinicio {
+    $r = A-Tabla (Leer-Json (Join-Path $DirDatos 'reinicio.json'))
+    if (-not $r -or -not $r.t) { return }
+    $t = [DateTime]::MinValue
+    $reciente = [DateTime]::TryParse([string]$r.t, [ref]$t) -and ((Get-Date) - $t).TotalMinutes -lt 3
+    if ($reciente -and $r.quiere) { $S.quiere = $true; Evento 'info' 'Motor reiniciado: se retoman los datos del celular' }
+    if ($reciente -and $r.reabrir) { $E.reabrir = $true }
+    Escribir-Texto (Join-Path $DirDatos 'reinicio.json') '{}'
+}
+
+function Relanzar-Motor {
+    # Reinicio sin volver a pedir permiso: este motor ya es administrador y abre el nuevo con la misma sesión de la ventana.
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Token $Token -Verificador $Verificador"
+    Start-Process -FilePath $ps -ArgumentList $arg -WindowStyle Hidden -WorkingDirectory $Raiz
+}
+
+function Estado {
+    $ult = if ($E.serie.Count) { $E.serie[$E.serie.Count - 1] } else { @{ u = 0; d = 0 } }
+    $n = [math]::Min(120, $E.serie.Count)
+    $sub = if ($n) { $E.serie.GetRange($E.serie.Count - $n, $n) } else { @() }
+    return [ordered]@{
+        fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere
+        desde = if ($S.desde) { $S.desde.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
+        celular = $S.cel; velocidad = $ult
+        serieU = @($sub | ForEach-Object { $_.u }); serieD = @($sub | ForEach-Object { $_.d })
+        sesion = @{ u = $T.sesU; d = $T.sesD }; hoy = (Total-Hoy); conexiones = @($E.snap).Count
+        modo = $Proc.modo; red = (Red-Actual); celSesion = @{ u = $T.celU; d = $T.celD }; hoyCel = $Datos.dia.cel
+        ajustes = $Ajustes; version = $Version; versionApp = $VersionApp; revision = $RevServidor; ui = $E.marcaUI; motorNuevo = [bool]$E.motorNuevo; actualizacion = @($E.pendientes); inicio = $E.inicio; confirmando = [bool]$E.confirmacion; reabrir = [bool]$E.reabrir
+        redes = @($Redes.lista); redesError = $Redes.error
+        seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos
+                                bloqueada = ((Get-Date) -lt $Seg.bloqueo); ultimo = $Seg.ultimo; canal = 'SOCKS5 con clave de sesión'; api = 'clave de 256 bits' }
+    }
+}
+
+function Atender($ctx) {
+    $req = $ctx.Request
+    if (-not [Net.IPAddress]::IsLoopback($req.RemoteEndPoint.Address)) { Rechazar $ctx 403 "conexión desde $($req.RemoteEndPoint.Address)"; return }
+    if ([string]$req.Headers['Host'] -ne "127.0.0.1:$PuertoUI") { Rechazar $ctx 421 "encabezado Host «$($req.Headers['Host'])»"; return }
+    $ruta = $req.Url.AbsolutePath
+    if ($req.HttpMethod -eq 'GET' -and $Estaticos.ContainsKey($ruta)) { Responder $ctx 200 $Estaticos[$ruta].tipo $Estaticos[$ruta].bytes; return }
+    if (-not $ruta.StartsWith('/api/')) { Json $ctx @{ error = 'no existe' } 404; return }
+    $origen = [string]$req.Headers['Origin']
+    if ($origen -and $origen -ne $OrigenUI) { Rechazar $ctx 403 "origen «$origen»"; return }
+    $sitio = [string]$req.Headers['Sec-Fetch-Site']
+    if ($sitio -and @('same-origin', 'none') -notcontains $sitio) { Rechazar $ctx 403 "petición desde otro sitio ($sitio)"; return }
+    $aut = [string]$req.Headers['Authorization']
+    $claveOk = $aut.StartsWith('Bearer ') -and (Iguales $aut.Substring(7) $Token)
+    if (-not $claveOk) {
+        # Solo se castiga a quien falla: la ventana con la clave correcta nunca queda bloqueada.
+        if ((Get-Date) -lt $Seg.bloqueo) { Json $ctx @{ error = 'bloqueada' } 429; return }
+        Fallo-Clave $ctx; return
+    }
+    $E.ultimoContacto = [DateTime]::UtcNow
+    $cuerpo = $null
+    if ($req.HttpMethod -eq 'POST') {
+        if (-not ([string]$req.ContentType).StartsWith('application/json')) { Rechazar $ctx 415 'tipo de contenido no permitido'; return }
+        if ($req.ContentLength64 -lt 0 -or $req.ContentLength64 -gt 16384) { Rechazar $ctx 413 'cuerpo demasiado grande'; return }
+        $sr = New-Object IO.StreamReader($req.InputStream, $Utf8)
+        $texto = $sr.ReadToEnd()
+        if ($texto.Length -gt 16384) { Rechazar $ctx 413 'cuerpo demasiado grande'; return }
+        try { $cuerpo = if ($texto) { $texto | ConvertFrom-Json } else { $null } } catch { Json $ctx @{ error = 'JSON inválido' } 400; return }
+    } elseif ($req.HttpMethod -ne 'GET') { Json $ctx @{ error = 'método no permitido' } 405; return }
+
+    $q = $req.QueryString
+    switch ("$($req.HttpMethod) $ruta") {
+        'GET /api/ping' {
+            $n = [string]$q['n']
+            if ($n -notmatch '^[A-Za-z0-9_-]{16,64}$') { Json $ctx @{ error = 'reto inválido' } 400; return }
+            Json $ctx @{ prueba = (Hmac $Verificador $n); version = $VersionApp }
+        }
+        'GET /api/estado'     { Json $ctx (Estado) }
+        'GET /api/apps'       { $E.cargando = 0; $l = Lista-Apps (Rango-Valido ([string]$q['rango']) $true); Json $ctx (Con-Carga $l) }
+        'GET /api/historial'  { Json $ctx (Lista-Historial) }
+        'GET /api/conexiones' { Json $ctx @($E.snap) }
+        'GET /api/servidores' { $E.cargando = 0; $l = Lista-Hosts (Rango-Valido ([string]$q['rango']) $false); Json $ctx (Con-Carga $l) }
+        'GET /api/expuesto'   { Json $ctx (Expuesto) }
+        'GET /api/juegos'     { Json $ctx (Lista-Juegos) }
+        'POST /api/juegos/medir' { $e = Medir-Juegos $cuerpo; if ($e) { Json $ctx @{ error = $e } 400 } else { Json $ctx @{ ok = $true } } }
+        'POST /api/juegos/vivo' { $e = Vivo-Juego $cuerpo; if ($e) { Json $ctx @{ error = $e } 400 } else { Json $ctx @{ ok = $true } } }
+        'GET /api/analisis'   {
+            $E.cargando = 0; $r = Rango-Valido ([string]$q['rango']) $false
+            switch ([string]$q['vista']) {
+                'conversaciones' { $l = Lista-Conversaciones $r; Json $ctx (Con-Carga $l) }
+                'extremos'       { $l = Lista-Extremos $r; Json $ctx (Con-Carga $l) }
+                'grafica'        { if ([string]$q['rango'] -eq 'vivo' -or -not $q['rango']) { Json $ctx (Grafica-Apps) } else { Json $ctx (Grafica-Periodo $r) } }
+                default          { $l = Lista-Protocolos $r; Json $ctx (Con-Carga $l) }
+            }
+        }
+        'GET /api/dns'        { Json $ctx (Lista-Dns) }
+        'POST /api/dns' {
+            if ($cuerpo.activo -isnot [bool]) { Json $ctx @{ error = 'valor inválido' } 400; return }
+            try { Cambiar-LogDns $cuerpo.activo; Evento 'info' "Registro de consultas DNS $(if ($cuerpo.activo) { 'activo' } else { 'apagado' })"; Json $ctx @{ ok = $true } }
+            catch { Json $ctx @{ error = "No se pudo cambiar el registro DNS de Windows: $($_.Exception.Message)" } 500 }
+        }
+        'GET /api/captura'    { Json $ctx (Estado-Captura) }
+        'POST /api/captura' {
+            $e = switch ([string]$cuerpo.accion) {
+                'iniciar' { Iniciar-Captura }
+                'detener' { Detener-Captura }
+                'carpeta' { if (-not (Test-Path $DirCapturas)) { [void](New-Item -ItemType Directory -Force $DirCapturas) }; Start-Process explorer.exe -ArgumentList (Citar $DirCapturas); $null }
+                default   { 'acción inválida' }
+            }
+            if ($e) { Json $ctx @{ error = $e } 400 } else { Json $ctx @{ ok = $true } }
+        }
+        'GET /api/registro'   { $l = @($Eventos.ToArray()); [array]::Reverse($l); Json $ctx $l }
+        'POST /api/conectar'  { $S.quiere = $true; if ($S.fase -eq 'error') { $S.reintento = Get-Date }; Json $ctx @{ ok = $true } }
+        'POST /api/desconectar' { $S.quiere = $false; Json $ctx @{ ok = $true } }
+        'POST /api/salir'     { $S.quiere = $false; $E.salir = $true; Json $ctx @{ ok = $true } }
+        'POST /api/reiniciar' { $E.relanzar = $true; $E.salir = $true; Guardar-Reinicio; Json $ctx @{ ok = $true } }
+        'POST /api/reabrir'   { $E.reabrir = $false; Guardar-Reinicio; Json $ctx @{ ok = $true } }
+        'POST /api/actualizar' { $e = Pedir-Actualizacion; if ($e) { Json $ctx @{ error = $e } 400 } else { Json $ctx @{ ok = $true } } }
+        'POST /api/inicio' {
+            if ($cuerpo.activo -isnot [bool]) { Json $ctx @{ error = 'valor inválido' } 400; return }
+            try { Cambiar-Inicio $cuerpo.activo; $E.inicio = Estado-Inicio; $E.inicioT = Get-Date; Json $ctx @{ ok = $true } } catch { Json $ctx @{ error = "No se pudo cambiar el inicio con Windows: $($_.Exception.Message)" } 500 }
+        }
+        'POST /api/ajustes' {
+            if ($null -ne $cuerpo.discreto) { $Ajustes.discreto = [bool]$cuerpo.discreto }
+            if ($null -ne $cuerpo.monitoreo) { $Ajustes.monitoreo = [bool]$cuerpo.monitoreo }
+            if ($null -ne $cuerpo.quicTcp) { $Ajustes.quicTcp = [bool]$cuerpo.quicTcp }
+            if ($null -ne $cuerpo.dns) {
+                if (-not $ServidoresDns.ContainsKey([string]$cuerpo.dns)) { Json $ctx @{ error = 'DNS no permitido' } 400; return }
+                $Ajustes.dns = [string]$cuerpo.dns
+            }
+            Evento 'info' "Ajustes: monitoreo $(if ($Ajustes.monitoreo) { 'activo' } else { 'apagado' }), modo discreto $(if ($Ajustes.discreto) { 'activo' } else { 'apagado' }), DNS $($Ajustes.dns)"
+            Reaplicar
+            Json $ctx @{ ok = $true }
+        }
+        'POST /api/bloquear' {
+            $app = [string]$cuerpo.app
+            if (-not (Nombre-Valido $app)) { Json $ctx @{ error = 'Nombre de programa no válido' } 400; return }
+            $lista = @($Ajustes.bloqueadas | Where-Object { $_ -ne $app })
+            if ([bool]$cuerpo.bloquear) { if ($lista.Count -ge 100) { Json $ctx @{ error = 'Límite de 100 programas' } 400; return }; $lista += $app }
+            $Ajustes.bloqueadas = $lista
+            Evento 'info' "$app $(if ([bool]$cuerpo.bloquear) { 'bloqueado' } else { 'desbloqueado' }) en el túnel"
+            Reaplicar
+            Json $ctx @{ ok = $true }
+        }
+        'POST /api/cerrar' {
+            $id = [string]$cuerpo.id
+            if ($id -notmatch '^[0-9a-fA-F-]{36}$') { Json $ctx @{ error = 'id inválido' } 400; return }
+            try { [void](Clash 'DELETE' "/connections/$id") } catch { }
+            Json $ctx @{ ok = $true }
+        }
+        'POST /api/historial/borrar' {
+            Add-Type -AssemblyName Microsoft.VisualBasic
+            foreach ($f in @(Get-ChildItem -Path $DirConsumo -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
+            }
+            $Datos.dia = $null; $Datos.sesion = @{}; $Resumen.Clear(); $Historial.listo.Clear(); $Historial.orden.Clear(); $Historial.cola.Clear()
+            $Historial.combinado = @{}; $Historial.fechasT = [datetime]::MinValue; Asegurar-Dia
+            Evento 'info' 'Historial de consumo enviado a la papelera'
+            Json $ctx @{ ok = $true }
+        }
+        default { Json $ctx @{ error = 'no existe' } 404 }
+    }
+}
+
+# ======================= Arranque =======================
+foreach ($d in @($DirPrograma, $DirDatos, $DirConsumo, $DirLog, $DirDiag)) { try { [void][IO.Directory]::CreateDirectory($d) } catch { } }
+# Cada arranque deja sus pasos en diagnostico\arranque.txt (el anterior queda en arranque-anterior.txt): si algo falla,
+# se sabe dónde y por qué.
+$ArchArranque = Join-Path $DirDiag 'arranque.txt'
+try { if (Test-Path $ArchArranque) { Move-Item -LiteralPath $ArchArranque -Destination (Join-Path $DirDiag 'arranque-anterior.txt') -Force } } catch { }
+function Anotar-Arranque([string]$t) { try { [IO.File]::AppendAllText($ArchArranque, ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff') + '  ' + $t + "`r`n"), $Utf8) } catch { } }
+trap { Anotar-Arranque ("Error que cerró el motor: " + $_.Exception.Message + ' | ' + $_.ScriptStackTrace); break }
+Anotar-Arranque "Motor $RevServidor ($VersionApp), PID $PID, PowerShell $($PSVersionTable.PSVersion)"
+# Se escucha apenas arranca: las consultas de la ventana esperan en cola mientras el motor termina de prepararse. Si el motor
+# anterior se está cerrando (reinicio), el puerto se libera en unos segundos.
+$oyente = $null; $abierto = $false; $errPuerto = ''
+for ($i = 0; $i -lt 40 -and -not $abierto; $i++) {
+    $oyente = New-Object Net.HttpListener; $oyente.Prefixes.Add("$OrigenUI/"); $oyente.IgnoreWriteExceptions = $true
+    try { $oyente.Start(); $abierto = $true } catch { $errPuerto = $_.Exception.Message; try { $oyente.Close() } catch { }; Start-Sleep -Milliseconds 500 }
+}
+if (-not $abierto) { $E.ultimoError = "No se pudo abrir el puerto ${PuertoUI}: $errPuerto"; Anotar-Arranque $E.ultimoError; try { Escribir-Diagnostico } catch { }; exit 4 }
+Anotar-Arranque "Puerto $PuertoUI abierto"
+try { Proteger-Carpetas } catch { $Seg.carpeta = 'sin blindar'; Evento 'seguridad' "No se pudo blindar la carpeta: $($_.Exception.Message)" }
+Anotar-Arranque "Carpetas: $($Seg.carpeta)"
+try { $Ajustes = Cargar-Ajustes } catch { Anotar-Arranque "Ajustes dañados, se usan los de fábrica: $($_.Exception.Message)"; $Ajustes = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true } }
+$Ses.api = Aleatorio 32
+$E.marcaUI = Marcas-UI; $E.marcaMotor = Marca-Motor; $E.revArchivos = Get-Date
+# La ventana consulta al motor cada 4 s aunque esté minimizada junto al reloj. Si deja de hacerlo (se cerró o se
+# finalizó la tarea), el motor se apaga solo y apaga sing-box, el celular y la captura.
+$E.ultimoContacto = [DateTime]::UtcNow.AddSeconds(60)
+try { Leer-Reinicio } catch { }
+try { Preparar-Actualizacion } catch { Evento 'error' "No se pudo preparar la carpeta de actualizaciones: $($_.Exception.Message)" }
+try {
+    # Una tarea con permisos de administrador que apunta a un archivo que ya no existe, o a este programa en una carpeta
+    # que otros pueden modificar, se quita: alguien podría poner ahí otro programa.
+    $ei = Estado-Inicio
+    if ($ei.activo -and (($ei.ruta -and -not (Test-Path -LiteralPath $ei.ruta)) -or ($ei.esta -and $ei.modo -eq 'tarea' -and $Seg.carpeta -ne 'blindada'))) {
+        Cambiar-Inicio $false; Evento 'seguridad' 'Se quitó el inicio con Windows: apuntaba a un programa que ya no está o a una carpeta sin blindar. Vuelve a activarlo en Ajustes.'
+    }
+} catch { }
+try { $ca = Join-Path $DirDatos 'captura-activa.txt'; if ((Test-Path $ca) -and ([IO.File]::ReadAllText($ca).Trim() -eq '1')) { [void](Ejecutar $Pktmon @('stop') 30000); Escribir-Texto (Join-Path $DirDatos 'captura-activa.txt') '0'; Evento 'info' 'Se detuvo una captura que había quedado encendida' } } catch { }
+Anotar-Arranque "Ajustes, reinicio, actualizaciones e inicio con Windows revisados"
+try { Cargar-Resumen } catch { Anotar-Arranque "Resumen del historial no se pudo leer: $($_.Exception.Message)" }
+try { Asegurar-Dia } catch {
+    # Si el consumo de hoy no se puede leer, se aparta (no se borra) y el día sigue desde cero.
+    $hoyF = (Get-Date).ToString('yyyy-MM-dd'); $mal = Archivo-Dia $hoyF
+    Anotar-Arranque "El consumo de hoy no se pudo leer: $($_.Exception.Message) | $($_.ScriptStackTrace)"
+    try { if (Test-Path $mal) { Move-Item -LiteralPath $mal -Destination (Join-Path $DirConsumo "$hoyF.no-legible-$((Get-Date).ToString('HHmmss')).txt") -Force } } catch { }
+    $Datos.dia = $null; Asegurar-Dia
+}
+Anotar-Arranque "Consumo de hoy listo ($(@($Datos.dia.apps.Keys).Count) apps)"
+try { Detener-PC } catch { Anotar-Arranque "No se pudo detener un sing-box anterior: $($_.Exception.Message)" }
+
+Evento 'info' "Servidor listo en $OrigenUI (solo este equipo)"
+Anotar-Arranque "Motor listo"
+
+$tarea = $oyente.GetContextAsync()
+$proximo = [DateTime]::UtcNow
+$ultimoGiro = [DateTime]::UtcNow
+try {
+    while (-not $E.salir) {
+        # Si pasaron más de 5 s entre vueltas (equipo suspendido, cambio de hora o un paso lento), no se cuenta como
+        # ausencia de la ventana.
+        $ahoraU = [DateTime]::UtcNow
+        if ([math]::Abs(($ahoraU - $ultimoGiro).TotalSeconds) -gt 5) { $E.ultimoContacto = $ahoraU; $proximo = $ahoraU }
+        $ultimoGiro = $ahoraU
+        if ($tarea.Wait(200)) {
+            $ctx = $tarea.Result
+            $tarea = $oyente.GetContextAsync()
+            try { Atender $ctx } catch {
+                if (-not ($_.Exception.InnerException -is [Net.HttpListenerException])) { $E.ultimoError = "$($ctx.Request.Url.AbsolutePath): $($_.Exception.Message) | $($_.ScriptStackTrace)" }
+                try { Json $ctx @{ error = "interno: $($_.Exception.Message)" } 500 } catch { }
+            }
+        }
+        if ([DateTime]::UtcNow -ge $proximo) {
+            $inicioGiro = [DateTime]::UtcNow
+            try { Paso } catch { $E.ultimoError = "$($_.Exception.Message) | $($_.ScriptStackTrace)"; Error-Fase $_.Exception.Message }
+            try { if ($Proc.pc -and -not $Proc.pc.HasExited -and $S.fase -ne 'iniciando') { Medir } } catch { }
+            try { Avanzar-Pings } catch { }
+            try { Asegurar-Hilos } catch { }
+            try { Revisar-Archivos } catch { }
+            if (([DateTime]::UtcNow - $inicioGiro).TotalSeconds -gt 2) { $E.ultimoContacto = [DateTime]::UtcNow }
+            if (([DateTime]::UtcNow - $E.ultimoContacto).TotalSeconds -gt 20) { Evento 'info' 'La ventana de TetherLibre ya no está abierta: se apaga el motor'; $S.quiere = $false; $E.salir = $true }
+            $proximo = [DateTime]::UtcNow.AddSeconds(1)
+            if ((Get-Date) -ge $E.diag) { Escribir-Diagnostico; $E.diag = (Get-Date).AddSeconds(15) }
+        }
+    }
+} finally {
+    try { $oyente.Stop(); $oyente.Close() } catch { }
+    foreach ($id in @($Pings.Keys)) { Parar-Ping $id }
+    $Hilos.parar = $true
+    if ($Captura.estado -eq 'grabando') {
+        try {
+            [void](Detener-Captura); $t0 = Get-Date
+            while ($Captura.estado -eq 'guardando' -and ((Get-Date) - $t0).TotalSeconds -lt 90) { Start-Sleep -Milliseconds 500 }
+        } catch { }
+    }
+    if ($E.relanzar) { Fase 'reiniciando' 'TetherLibre se está reiniciando' } else { Fase 'cerrado' 'TetherLibre se cerró' }
+    Escribir-Diagnostico
+    Detener-Todo
+    try { $oyente.Stop(); $oyente.Close() } catch { }
+    if ($E.relanzar) {
+        try { Relanzar-Motor } catch { $E.ultimoError = "No se pudo reiniciar el motor: $($_.Exception.Message)"; Escribir-Diagnostico }
+    } elseif ($E.adbListo -and -not $E.adbPrevio) {
+        # El servicio de adb queda en segundo plano si no se cierra (en un reinicio lo sigue usando el motor nuevo).
+        try { [void](Ejecutar $AdbExe @('kill-server') 8000) } catch { }
+    }
+}

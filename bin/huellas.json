@@ -1,0 +1,16 @@
+{
+  "adb": {
+    "platform-tools\\AdbWinApi.dll": "c1d653030b4bde65d3e07e4d0b0979e17be56df1436cdd15528630f27808050d",
+    "platform-tools\\AdbWinUsbApi.dll": "0710e894d9b40f71a670c13c694079d564c92c1279da382cfe4850983aaebe1b",
+    "platform-tools\\adb.exe": "b4a6b455702684652cccf7b46258b29e653538904359a58fd4931cf3ef286b3f"
+  },
+  "win": {
+    "windows\\sing-box.exe": "314ef85ceff7a847c8c44d99cbfabfb906b1c00e227655ad38b1dbbb2aa563a3"
+  },
+  "arm64": {
+    "android-arm64\\sing-box": "529a57bbe262ca6832cb0f057a59ed74b710207c05723c2fe1d63587c17795fe"
+  },
+  "arm": {
+    "android-arm\\sing-box": "2758793ae4a1bae7830532190a13fda4a9bf5a193812a1d4b128128a07733d4a"
+  }
+}

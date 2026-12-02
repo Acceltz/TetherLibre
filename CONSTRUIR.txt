@@ -1,0 +1,12 @@
+TetherLibre · cómo rearmar (2026-12-02, motor 9d, ventana 2026.12.02.1)
+
+Ventana (C#): mcs (Mono) contra 4.8-api y las DLL de WebView2 (paquete NuGet Microsoft.Web.WebView2, lib/net462):
+  mcs -nostdlib -target:winexe -platform:x64 -optimize+ -out:TetherLibre.exe -win32icon:TetherLibre.ico \
+    -r:$R/mscorlib.dll -r:$R/System.dll -r:$R/System.Core.dll -r:$R/System.Drawing.dll -r:$R/System.Windows.Forms.dll \
+    -r:$L/Microsoft.Web.WebView2.Core.dll -r:$L/Microsoft.Web.WebView2.WinForms.dll TetherLibre.cs
+  (R=/usr/lib/mono/4.8-api). La constante Version del .cs debe ser igual a $VersionApp de servidor.ps1.
+CSS: ui/app.css se arma con construir_css.py desde fuente-ui/estilo.css + fuentes IBM Plex Sans, JetBrains Mono y Bai Jamjuree (OFL) incrustadas.
+Binarios (no van en este zip): sing-box 1.14.7 (windows-amd64, android-arm64, android-arm) de github.com/SagerNet/sing-box; adb de scrcpy 5.0.1; sus huellas en bin/huellas.json.
+Instalador: makensis 3.09 con instalador/TetherLibre.nsi (ORIGEN = carpeta del programa armada).
+Pruebas: pwsh 7 en Linux (prueba/*.ps1; analisis_t necesita logs_srv.py corriendo) y Playwright (prueba-ui/*.py).
+OJO: Windows PowerShell 5.1 guarda arreglos de New-Object como {value,Count}; usar [Array]::CreateInstance.

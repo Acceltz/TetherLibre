@@ -1,0 +1,8 @@
+# Datos reales, capturas y paquetes: no van al repositorio.
+*.pcapng
+*.zip
+*.exe
+*.dll
+datos/
+instaladores/
+__pycache__/

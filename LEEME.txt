@@ -1,0 +1,182 @@
+﻿TETHERLIBRE
+Internet del celular Android al PC por cable USB, gratis y sin instalar apps en el celular.
+=========================================================================================
+
+INSTALAR
+Con el instalador: abre TetherLibre-Instalador-<versión>.exe y sigue los pasos. Queda en
+C:\Program Files\TetherLibre, con su ícono en el menú Inicio (y en el escritorio si
+lo marcas). Se desinstala desde Configuración > Aplicaciones o con "Desinstalar
+TetherLibre" del menú Inicio. El instalador solo lleva el programa: ningún dato,
+registro, captura ni clave de quien lo compartió.
+Si Windows muestra "Windows protegió su PC", es porque el programa no tiene firma
+digital comercial: "Más información" > "Ejecutar de todas formas".
+
+Sin instalador: descomprime la carpeta TetherLibre en una carpeta local que no esté
+dentro de OneDrive (por ejemplo C:\TetherLibre) y abre TetherLibre.exe.
+
+La primera vez, TetherLibre blinda su propia carpeta: solo un administrador puede
+modificarla. Para moverla o borrarla después, Windows pedirá permiso. Si la carpeta
+está dentro de OneDrive no la blinda y lo avisa en el panel (Protección > Carpeta).
+Sus datos, claves y registros quedan en C:\ProgramData\TetherLibre, que solo pueden
+abrir los administradores.
+
+
+PREPARAR EL CELULAR (una sola vez)
+1. Ajustes > Acerca del teléfono > toca 7 veces "Número de compilación"
+   (Xiaomi: "Versión de MIUI/HyperOS"; Samsung: Información de software).
+2. Ajustes > Sistema > Opciones de desarrollador > activa "Depuración USB".
+3. Deja apagado el "Anclaje USB": TetherLibre no lo usa.
+4. En Android 11 o más reciente, en esas mismas opciones, desactiva el tiempo de
+   espera de las autorizaciones de ADB; si no, Android olvida este PC a los 7 días
+   sin usarlo y vuelve a pedir permiso.
+
+
+USAR
+Al abrir TetherLibre, Windows pide permiso de administrador (el motor lo necesita
+para ver el tráfico): acéptalo. Arranca solo el monitoreo de red, con la red que
+tenga el PC (Wi-Fi o cable). Los datos del celular empiezan apagados.
+1. Conecta el celular con un cable USB de datos.
+2. Pulsa "Usar datos del celular".
+3. La primera vez, en el celular aparece "¿Permitir depuración USB?": marca
+   "Permitir siempre desde este computador" y toca Permitir.
+4. Cuando el panel diga "Datos del celular", el PC ya navega con el celular.
+5. Para volver a la red normal: "Apagar datos del celular".
+
+Cerrar la ventana deja TetherLibre en la bandeja del sistema (junto al reloj),
+monitoreando. Para cerrarlo del todo: clic derecho en el ícono > Salir de
+TetherLibre, o Ajustes > Cerrar TetherLibre. Si se finaliza la tarea desde el
+Administrador de tareas, el motor se apaga solo a los 20 segundos y cierra con él
+sing-box, adb y la captura (que se guarda antes).
+
+Ajustes > Iniciar con Windows abre TetherLibre junto al reloj al entrar a Windows.
+
+ACTUALIZACIONES
+Los archivos nuevos se dejan en la carpeta "actualizacion" de TetherLibre (la única
+que se puede escribir sin permiso de administrador). El panel avisa "Hay una
+actualización lista"; al pulsar Instalar, Windows muestra un cuadro con la lista
+de archivos y solo se instala si respondes Sí. Lo demás es automático: el motor se
+reinicia solo sin volver a pedir permiso, la ventana se reconecta y, si cambió la
+ventana, se vuelve a abrir sola con la versión nueva. Los datos del celular se
+retoman solos.
+
+CONSUMO Y OPERADOR
+Todo lo que el PC usa por el celular se descuenta de los datos del plan, como
+cualquier consumo del celular: eso no se puede evitar. Lo que TetherLibre evita es
+que el tráfico pase por el anclaje de Android (compartir datos), que el operador
+cuenta aparte y limita. Para eso:
+  - Deja apagados el Anclaje USB y la Zona Wi-Fi del celular. Si alguno está
+    encendido, el Panel lo avisa en la tarjeta del celular.
+  - Las apps del propio celular siguen consumiendo datos por su cuenta. En el
+    celular, Ajustes > Uso de datos muestra el consumo de cada app; lo de
+    TetherLibre suele aparecer como "Shell" y lo compartido por anclaje como
+    zona Wi-Fi o conexión compartida (el nombre cambia según la marca).
+  - Si el celular está conectado a un Wi-Fi, el PC sale por ese Wi-Fi y no por
+    el plan.
+  - La tarjeta del celular muestra la señal (dBm): con señal débil la velocidad
+    sube y baja. Mueve el celular cerca de una ventana si pasa eso.
+  - Ajustes > Velocidad estable (activado) hace que los programas usen HTTPS
+    normal en vez de QUIC, que se corta al pasar por el cable.
+  - La red de la casa (router, Chromecast, impresoras) se sigue usando directo,
+    no por el celular.
+
+Si el cable se suelta con los datos del celular en uso, el tráfico queda retenido
+(no sale por otra red) y la conexión se recupera sola al reconectarlo.
+
+
+IDENTIDAD DEL PC ANTE EL CELULAR
+El permiso que das en el celular queda ligado a una llave de este PC, guardada en
+tu perfil de Windows (carpeta .android) y con una copia protegida en
+C:\ProgramData\TetherLibre\adb. Borrar o reinstalar TetherLibre no la toca: el
+celular lo seguirá reconociendo sin volver a pedir permiso.
+
+
+SIN INTERNET
+TetherLibre no descarga nada: todo lo que necesita viene en esta carpeta.
+  - adb de Android platform-tools (firmado por Google LLC), tomado del paquete
+    oficial de scrcpy 5.0.1.
+  - sing-box 1.14.7 para Windows y para el celular, de la publicación oficial en
+    github.com/SagerNet/sing-box.
+Antes de cada uso se comprueba la huella de cada programa; si alguno falta, se
+dañó o se reemplazó, TetherLibre no lo ejecuta y pide volver a instalar.
+
+
+SECCIONES
+Panel         Estado, velocidad en vivo, consumo (total y por el celular), todas
+              las redes conectadas (Wi-Fi con señal y canal, cable, USB, IP,
+              puerta de enlace, DNS y tráfico), celular, protección, historial
+              de consumo de cada día y las aplicaciones que más consumieron (clic
+              en un día del historial para ver las de ese día).
+Aplicaciones  Consumo por programa con cualquier red y bloqueo de un programa
+              para que no use los datos del celular.
+Conexiones    Cada conexión abierta: programa, servidor, IP, puerto, datos y botón
+              para cortarla.
+Servidores    Servidores y direcciones IP con los que habla el PC, con qué
+              programas y cuántos datos.
+Análisis      Gráfica por aplicación a elección (total, descarga o subida),
+              protocolos reconocidos (TLS, QUIC, DNS, STUN, BitTorrent…),
+              conversaciones, extremos, consultas DNS por programa y captura de
+              paquetes a .pcapng (se abre en Wireshark).
+              Aplicaciones, Servidores, Análisis y el Panel se pueden ver de hoy,
+              ayer, 7 días, 30 días, todo el historial o un día guardado. La
+              gráfica muestra el tráfico en vivo, por hora (un día) o por día
+              (varios días). Nada se pierde al cambiar el día.
+Juegos        Ping, mínimo, jitter, pérdida y picos a los servidores de League of
+              Legends y Valorant (a equipos de la red de Riot en la ciudad de cada
+              servidor), a la partida en curso y a cualquier servidor; modo en vivo.
+Exposición    Quién puede entrar a tu PC: conexiones entrantes, puertos abiertos a
+              la red y estado del cortafuegos de Windows.
+Registro      Eventos de conexión, errores e intentos rechazados.
+Ajustes       Monitoreo de red, modo discreto, DNS cifrado, tema claro u oscuro,
+              iniciar con Windows, columnas de las tablas, acceso directo,
+              historial y cierre. En todas las tablas: clic en un título para
+              ordenar y arrastrarlo (o Alt + flechas) para mover la columna.
+
+
+PROTECCIÓN
+- El motor interno solo escucha en este equipo (127.0.0.1) y cada sesión usa una
+  clave aleatoria de 256 bits. Se rechazan peticiones sin clave, desde otro equipo,
+  desde páginas web o con un encabezado Host falso; tras 20 claves erradas en un
+  minuto, las claves erradas se rechazan durante 2 minutos (la ventana, que tiene
+  la clave correcta, sigue funcionando). Todo queda en Registro y en
+  C:\ProgramData\TetherLibre\registros\seguridad.log.
+- La ventana comprueba con una prueba criptográfica que el motor al que se conecta
+  es el de TetherLibre y no un programa que ocupe su puerto, y no navega a ninguna
+  otra dirección.
+- El canal USB usa usuario y clave nuevos en cada conexión: ninguna otra app del
+  celular ni del PC puede usarlo.
+- Los programas incluidos se comprueban por huella antes de cada uso; si alguno
+  cambia, no se ejecuta. Esto detecta archivos dañados o reemplazados por otro
+  usuario sin permisos de administrador; no protege contra alguien que ya es
+  administrador del PC, porque las huellas viven en la misma carpeta.
+- La configuración y las claves quedan en C:\ProgramData\TetherLibre\datos, que
+  solo pueden leer los administradores.
+- Si no usas TetherLibre por un tiempo largo, apaga la Depuración USB del celular.
+
+
+EN EL CELULAR
+Solo se copian dos archivos a /data/local/tmp/tetherlibre (el motor y su
+configuración), que ninguna app del celular puede leer. Para apagar el motor del
+todo: Salir de TetherLibre con el celular conectado, o reiniciar el celular.
+
+
+SI ALGO FALLA
+- "Falta el componente Microsoft Edge WebView2": instálalo desde el enlace que
+  muestra el aviso (viene con Windows 11 y con Windows 10 actualizado).
+- "Conecta el celular...": usa un cable de datos (no solo de carga) y revisa que la
+  Depuración USB siga activa.
+- Se queda esperando permiso: desbloquea el celular y acepta el aviso.
+- "El puerto 47800 lo está usando otro programa": cierra ese programa o reinicia.
+
+
+LIMITACIONES
+- Con los datos del celular, el ping de los programas del PC no sale por el canal
+  USB; la sección Juegos lo mide desde el propio celular.
+- Llamadas y juegos en línea viajan dentro de un canal TCP: pueden tener algo más
+  de retraso que el anclaje normal.
+- Consume los datos del plan del celular.
+
+
+Software incluido: sing-box (GPL-3.0, código en github.com/SagerNet/sing-box),
+adb de Android platform-tools (Google, vía scrcpy), Microsoft Edge WebView2 SDK
+(Microsoft) y las fuentes IBM Plex Sans, JetBrains Mono y Bai Jamjuree (SIL OFL
+1.1). Las licencias están en la carpeta licencias.
