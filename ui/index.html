@@ -29,6 +29,7 @@
     <h1 id="titulo">Panel</h1>
     <div class="cab-der">
       <span class="reloj" id="reloj"></span>
+      <button class="btn" id="btn-juego" aria-pressed="false" title="Muestra solo lo importante para jugar y calla los avisos que no son de seguridad ni de límites">Modo juego</button>
       <button class="btn cta" id="btn-conectar" disabled>Usar datos del celular</button>
     </div>
   </header>
@@ -90,6 +91,20 @@
         <div class="graf-cab"><h2 id="p-top-titulo">Aplicaciones con más consumo hoy</h2><div class="periodo" id="p-top-periodo"></div></div>
         <div id="p-top"></div>
       </div>
+    </div>
+  </section>
+
+  <section class="vista" data-vista="juego" hidden>
+    <div class="rejilla">
+      <div class="caja c12 juego-cifras">
+        <div class="cifra grande"><small id="jg-ping-t">Ping de la partida</small><b id="jg-ping">—</b><span class="tenue" id="jg-ping-d"></span></div>
+        <div class="cifra"><small>Jitter</small><b id="jg-jitter">—</b></div>
+        <div class="cifra"><small>Pérdida</small><b id="jg-perdida">—</b></div>
+        <div class="cifra baja"><small>Descarga</small><b id="jg-vd">0</b></div>
+        <div class="cifra sube"><small>Subida</small><b id="jg-vu">0</b></div>
+      </div>
+      <div class="caja c6"><h2>Conexión</h2><div id="jg-estado"></div></div>
+      <div class="caja c6"><h2>Avisos importantes</h2><div id="jg-avisos"></div></div>
     </div>
   </section>
 
@@ -183,7 +198,7 @@
     <div class="an-panel" data-sub="mapa" hidden>
       <div class="caja separa-abajo">
         <div class="graf-cab"><h2 id="mapa-titulo">Datos por país</h2><div class="seg" id="mapa-dir"><button data-v="salientes" aria-pressed="true">Salientes</button><button data-v="entrantes">Entrantes ahora</button></div></div>
-        <svg class="mapa" id="mapa" viewBox="0 0 1000 394" role="img" aria-label="Mapa de conexiones por país"></svg>
+        <div class="mapa-caja"><svg class="mapa" id="mapa" viewBox="0 0 1000 394" role="img" aria-label="Mapa de conexiones por país"></svg><div class="mapa-ficha" id="mapa-ficha" hidden></div></div>
         <div class="mapa-pie"><span class="mapa-escala"><span>0</span><i></i><span id="mapa-max"></span></span><span class="tenue" id="mapa-nota"></span><button class="btn mini" id="mapa-fuente" title="Abre db-ip.com en el navegador">IP Geolocation by DB-IP</button></div>
       </div>
       <div class="tabla-caja"><table>

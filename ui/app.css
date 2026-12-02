@@ -348,3 +348,21 @@ svg.mapa { display: block; width: 100%; height: auto; max-height: 52vh; }
 /* 9l: la gráfica de velocidad llena su tarjeta, al lado del Estado */
 .caja.velocidad { display: flex; flex-direction: column; }
 .caja.velocidad canvas.grafica { flex: 1 1 auto; min-height: 120px; height: auto; }
+
+/* 9l: modo juego (solo lo importante; sin menú lateral) */
+body.juego { grid-template-columns: 1fr; }
+body.juego .riel { display: none; }
+#btn-juego[aria-pressed="true"] { background: color-mix(in srgb, var(--acento) 16%, transparent); color: var(--acento); }
+.juego-cifras { display: flex; gap: 36px; flex-wrap: wrap; align-items: flex-end; }
+.juego-cifras .cifra.grande b { font-size: 56px; line-height: 1; }
+.juego-cifras .cifra.grande span { display: block; margin-top: 6px; font-size: 12.5px; }
+.juego-cifras .cifra b { font-size: 28px; }
+
+/* 9m: ficha de un país en el mapa */
+.mapa-caja { position: relative; }
+.mapa-ficha { position: absolute; z-index: 5; width: 300px; max-height: 440px; overflow: auto; padding: 14px 16px; background: var(--bg2); border: 1px solid var(--linea2); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.4); font-size: 13px; }
+.mapa-ficha[hidden] { display: none; }
+.mapa-ficha h2 { font-size: 13.5px; margin-bottom: 6px; }
+.mapa-ficha h2.separa-arriba { margin-top: 12px; }
+.mapa-ficha .dato { padding: 4px 0; }
+.mapa path[data-c] { cursor: pointer; }

@@ -93,10 +93,10 @@
   $('aviso-cerrar').addEventListener('click', () => aviso(''));
 
   // ---------- Navegación ----------
-  const TITULOS = { panel: 'Panel', apps: 'Aplicaciones', conexiones: 'Conexiones', servidores: 'Servidores', analisis: 'Análisis', juegos: 'Juegos', exposicion: 'Exposición', reglas: 'Reglas y bloqueos', registro: 'Registro', ajustes: 'Ajustes' };
+  const TITULOS = { juego: 'Modo juego', panel: 'Panel', apps: 'Aplicaciones', conexiones: 'Conexiones', servidores: 'Servidores', analisis: 'Análisis', juegos: 'Juegos', exposicion: 'Exposición', reglas: 'Reglas y bloqueos', registro: 'Registro', ajustes: 'Ajustes' };
   // Seis secciones; Tráfico y Seguridad agrupan varias vistas en una fila de pestañas («vista:pestaña» para las de Análisis).
   const GRUPOS = {
-    panel: ['Panel', [['panel']]], apps: ['Aplicaciones', [['apps']]],
+    juego: ['Modo juego', [['juego']]], panel: ['Panel', [['panel']]], apps: ['Aplicaciones', [['apps']]],
     trafico: ['Tráfico', [['conexiones', 'Conexiones'], ['servidores', 'Servidores'], ['analisis:grafica', 'Gráfica'], ['analisis:protocolos', 'Protocolos'],
       ['analisis:conversaciones', 'Conversaciones'], ['analisis:mapa', 'Mapa'], ['analisis:dns', 'Consultas DNS'], ['analisis:captura', 'Captura']]],
     juegos: ['Juegos', [['juegos']]],
@@ -534,25 +534,45 @@
     const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, alto);
     return { g, w, alto, css: getComputedStyle(document.documentElement) };
   }
+  // Ejes con marcas redondas (1, 2 o 5 en la unidad que se muestra) y su valor a la izquierda; abajo, el tiempo.
+  // enBits: velocidades (b/s, pasos de 1000); si no, bytes (pasos de 1024). tiempo: [[fracción 0–1, texto], …].
+  function ejes(g, css, w, alto, maxV, enBits, tiempo) {
+    const mult = enBits ? 8 : 1, baseU = enBits ? 1000 : 1024, fmt = enBits ? bits : bytes;
+    maxV = Math.max(maxV, baseU / mult); const dm = maxV * mult; let u = 1; while (dm / u >= baseU) u *= baseU;
+    const bruto = dm / u / 4, p = Math.pow(10, Math.floor(Math.log10(bruto))), f = bruto / p;
+    const paso = ((f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p * u) / mult, tope = Math.max(1, Math.ceil(maxV / paso)) * paso;
+    const marcas = []; for (let v = 0; v <= tope + paso / 1e6; v += paso) marcas.push(v);
+    g.font = '10.5px ' + css.getPropertyValue('--mono'); g.textBaseline = 'middle';
+    const x0 = Math.ceil(Math.max(...marcas.map((v) => g.measureText(fmt(v)).width))) + 12, pie = tiempo ? 16 : 0, arriba = 8, abajo = alto - pie - 4;
+    const y = (v) => abajo - (v / tope) * (abajo - arriba);
+    marcas.forEach((v) => {
+      const yy = Math.round(y(v)) + 0.5;
+      g.strokeStyle = css.getPropertyValue(v ? '--linea' : '--linea2').trim(); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x0, yy); g.lineTo(w, yy); g.stroke();
+      g.fillStyle = css.getPropertyValue('--tx3').trim(); g.textAlign = 'right'; g.fillText(fmt(v), x0 - 6, yy);
+    });
+    if (tiempo) tiempo.forEach(([fr, t]) => {
+      const xx = Math.round(x0 + fr * (w - x0)) + 0.5;
+      g.strokeStyle = css.getPropertyValue('--linea').trim(); g.beginPath(); g.moveTo(xx, arriba); g.lineTo(xx, abajo); g.stroke();
+      g.textAlign = fr === 0 ? 'left' : fr === 1 ? 'right' : 'center'; g.fillText(t, xx, alto - 8);
+    });
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    return { x0, y, abajo };
+  }
   function dibujar(d, u) {
     const cv = $('grafica'); if (!cv || cv.offsetParent === null) return;
     const { g, w, alto, css } = lienzo(cv);
-    const n = 120, max = Math.max(1, ...d, ...u) * 1.15;
-    g.strokeStyle = css.getPropertyValue('--linea').trim(); g.lineWidth = 1;
-    for (let i = 1; i < 4; i++) { const y = Math.round((alto * i) / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    const n = 120, { x0, y, abajo } = ejes(g, css, w, alto, Math.max(0, ...d, ...u), true, [[0, '−2 min'], [0.5, '−1 min'], [1, 'ahora']]);
     const linea = (serie, color, relleno) => {
       if (!serie.length) return;
-      const x = (i) => w - ((serie.length - 1 - i) * w) / (n - 1);
-      const y = (v) => alto - 4 - (v / max) * (alto - 10);
+      const x = (i) => w - ((serie.length - 1 - i) * (w - x0)) / (n - 1);
       g.beginPath(); serie.forEach((v, i) => (i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))));
-      if (relleno) { g.lineTo(x(serie.length - 1), alto); g.lineTo(x(0), alto); g.closePath(); g.globalAlpha = 0.10; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
+      if (relleno) { g.lineTo(x(serie.length - 1), abajo); g.lineTo(x(0), abajo); g.closePath(); g.globalAlpha = 0.10; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
         g.beginPath(); serie.forEach((v, i) => (i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)))); }
       g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
     };
     linea(d, css.getPropertyValue('--acento').trim(), true);
     linea(u, css.getPropertyValue('--estructura').trim(), false);
-    g.fillStyle = css.getPropertyValue('--tx3').trim(); g.font = '10.5px ' + css.getPropertyValue('--mono');
-    g.fillText(bits(max / 1.15), 6, 13);
   }
 
   // ---------- Periodos e historial: cada sección puede mirar hoy, ayer, 7 o 30 días, todo o un día guardado ----------
@@ -892,10 +912,45 @@
     if (ultAlerta < 0 || max < ultAlerta) { ultAlerta = max; sessionStorage.setItem('tl-alerta', String(max)); return; }
     const nuevas = l.filter((a) => a.id > ultAlerta);
     if (!nuevas.length) return;
-    const ult = nuevas[nuevas.length - 1];
-    aviso(ult.msg, ult.ir);
-    nuevas.forEach((a) => avisarVentana('notificar:' + (a.ir || '') + '|' + a.msg));
+    const mostrar = nuevas.filter((a) => !modoJuego || importante(a)), ult = mostrar[mostrar.length - 1];
+    if (ult) aviso(ult.msg, ult.ir);
+    mostrar.forEach((a) => avisarVentana('notificar:' + (a.ir || '') + '|' + a.msg));
     ultAlerta = max; sessionStorage.setItem('tl-alerta', String(max));
+  }
+
+  // ---------- Modo juego: una sola vista con lo importante; solo avisos de seguridad y de límites ----------
+  const importante = (a) => a.tipo === 'seguridad' || /límite/i.test(a.msg || '');
+  let modoJuego = localStorage.getItem('tl-juego') === '1', vistaAntes = 'panel', juegoDesde = 0;
+  function ponerJuego(si) {
+    modoJuego = si; try { localStorage.setItem('tl-juego', si ? '1' : '0'); } catch (e) { /* nada */ }
+    document.body.classList.toggle('juego', si);
+    $('btn-juego').setAttribute('aria-pressed', si ? 'true' : 'false'); $('btn-juego').textContent = si ? 'Salir del modo juego' : 'Modo juego';
+    api('ajustes', { modoJuego: si }).catch(() => { });
+    if (si) { if (vista !== 'juego') vistaAntes = vista; juegoDesde = est && est.alertas ? (est.alertas.slice(-1)[0] || { id: 0 }).id : 0; aviso(''); ir('juego'); }
+    else ir(vistaAntes === 'juego' ? 'panel' : vistaAntes);
+  }
+  $('btn-juego').addEventListener('click', () => ponerJuego(!modoJuego));
+  function pintarJuego() {
+    if (!est) return;
+    const j = juegos || {}, vivo = (j.enVivo || []).find((o) => o.resultado && o.resultado.mediana != null) || (j.enVivo || [])[0];
+    const ctl = (j.referencias || []).find((o) => o.id === 'control'), o = vivo || ctl, r = o && o.resultado;
+    $('jg-ping-t').textContent = vivo ? 'Ping · ' + vivo.juego : 'Ping a internet (sin partida abierta)';
+    const pg = $('jg-ping'); pg.textContent = r && r.mediana != null ? nf1.format(r.mediana) + ' ms' : r ? 'midiendo…' : '—';
+    pg.className = r && r.mediana != null ? clsPing(r.mediana) : '';
+    $('jg-ping-d').textContent = vivo ? vivo.host + ':' + vivo.puerto : '';
+    $('jg-jitter').textContent = r && r.jitter != null ? nf1.format(r.jitter) + ' ms' : '—';
+    $('jg-perdida').textContent = r && r.perdida != null ? r.perdida + ' %' : '—';
+    $('jg-vd').textContent = bits(est.velocidad.d); $('jg-vu').textContent = bits(est.velocidad.u);
+    const hoyCel = est.hoyCel || {}, lm = est.limite;
+    const dato = (a, b, cls) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b));
+    $('jg-estado').replaceChildren(dato('Red', est.red || '—'),
+      dato('Datos del celular', est.fase === 'conectado' ? 'en uso · ' + duracion(est.desde) : est.quiere ? 'conectando' : 'apagados', est.fase === 'conectado' ? 'ok-t' : est.quiere ? 'medio-t' : 'tenue'),
+      dato('Hoy por el celular', bytes((hoyCel.u || 0) + (hoyCel.d || 0)), 'num'),
+      lm && lm.topeDia ? dato('Límite de hoy', Math.round((lm.dia / lm.topeDia) * 100) + ' %', lm.dia >= lm.topeDia ? 'mal-t' : lm.dia >= 0.8 * lm.topeDia ? 'medio-t' : 'num') : null,
+      dato('Conexiones abiertas', String(est.conexiones), 'num'));
+    const av = (est.alertas || []).filter((a) => a.id > juegoDesde && importante(a)).slice(-5).reverse();
+    $('jg-avisos').replaceChildren(...(av.length ? av.map((a) => h('div', { class: 'dato' }, h('span', { class: 'tenue' }, hora(a.t)), h('span', { class: 'mal-t corto', title: a.msg }, a.msg)))
+      : [h('div', { class: 'tenue' }, 'Ninguno desde que empezó el modo juego. Los demás avisos quedan en Seguridad › Registro.')]));
   }
 
   // ---------- Reglas, límites y avisos en Ajustes ----------
@@ -1130,7 +1185,7 @@
   }
   function pintarMapa(x) {
     const caja = $('mapa'), ent = mapaDir === 'entrantes';
-    if (!caja.childNodes.length) for (const [c, d] of Object.entries(MAPA.p)) { const pa = svg('path', { d, 'data-c': c }); pa.append(svg('title', {})); caja.append(pa); }
+    if (!caja.childNodes.length) for (const [c, d] of Object.entries(MAPA.p)) caja.append(svg('path', { d, 'data-c': c }));
     $('mapa-titulo').textContent = ent ? 'Conexiones entrantes por país · ahora' : 'Datos por país · ' + textoPeriodo(anPeriodo.valor()).replace(/^en /, '');
     $('an-periodo').classList.toggle('inactivo', ent);
     if (x.espera) { $('mapa-nota').textContent = x.espera; llenar('mapa-tabla', ...vacioFila(7, x.espera)); return; }
@@ -1140,9 +1195,10 @@
       const apps = aLista(y.apps);
       if ((AF.app && !apps.includes(AF.app)) || (AF.red && !aLista(y.redes).includes(AF.red))) continue;
       const c = paisDe(x.g, y.ip); let p = por.get(c);
-      if (!p) por.set(c, (p = { c, n: 0, ips: 0, d: 0, u: 0, apps: new Map() }));
+      if (!p) por.set(c, (p = { c, n: 0, ips: 0, d: 0, u: 0, apps: new Map(), dest: new Map() }));
       p.n += y.n || 0; p.ips++; p.d += y.d || 0; p.u += y.u || 0;
       apps.forEach((a) => p.apps.set(a, (p.apps.get(a) || 0) + ((y.u + y.d) || 1) / apps.length));
+      const dn = aLista(y.hosts)[0] || y.ip; p.dest.set(dn, (p.dest.get(dn) || 0) + ((y.u + y.d) || y.n || 1));
     }
     const minB = minBytes(), valor = (p) => (ent ? p.n : p.u + p.d);
     const lista = [...por.values()].filter((p) => p.u + p.d >= minB && conTexto([p.c, nombrePais(p.c), ...p.apps.keys()])).sort((a, b) => valor(b) - valor(a));
@@ -1150,8 +1206,8 @@
     caja.querySelectorAll('path').forEach((pa) => {
       const p = val.get(pa.dataset.c), t = p ? Math.log1p(valor(p)) / Math.log1p(max) : 0;
       pa.style.fill = p ? 'color-mix(in srgb, var(--acento) ' + Math.round(18 + 82 * t) + '%, var(--bg3))' : '';
-      pa.firstChild.textContent = nombrePais(pa.dataset.c) + (p ? ': ' + (ent ? p.n + (p.n === 1 ? ' conexión' : ' conexiones') : bytes(p.u + p.d) + ' · ' + p.n + ' conexiones') : '');
     });
+    mapaPaises = val; if (fichaFija) fichaPais(fichaFija, null);
     $('mapa-max').textContent = ent ? max + ' conexiones' : bytes(max);
     const sinMapa = lista.filter((p) => p.c !== 'ZZ' && !MAPA.p[p.c]).length;
     $('mapa-nota').textContent = x.cargando ? leyendo(x.cargando) : sinMapa === 1 ? 'Un país es muy pequeño para verse en el mapa: está en la tabla.' : sinMapa ? sinMapa + ' países son muy pequeños para verse en el mapa: están en la tabla.' : '';
@@ -1162,6 +1218,34 @@
       h('td', null, [...p.apps.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map((a) => a[0]).join(', '))))
       : vacioFila(7, ent ? 'Ningún equipo de internet está conectado a tu PC en este momento.' : L.length ? 'Ningún país coincide con los filtros.' : 'No hay conexiones registradas ' + textoPeriodo(anPeriodo.valor()) + '.')));
   }
+
+  // Ficha de un país: aparece al pasar el mouse y queda fija con un clic (se cierra con ×, Escape o clic fuera del mapa).
+  let mapaPaises = new Map(), fichaFija = '';
+  function fichaPais(c, ev) {
+    const f = $('mapa-ficha'), p = mapaPaises.get(c), ent = mapaDir === 'entrantes';
+    const lista = (m, conBytes) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => h('div', { class: 'dato' }, h('span', { class: 'corto', title: k }, k), h('span', { class: 'num' }, conBytes ? bytes(v) : '')));
+    f.replaceChildren(...[h('div', { class: 'graf-cab' }, h('h2', null, nombrePais(c), ' ', h('span', { class: 'tenue' }, c)),
+      fichaFija ? h('button', { class: 'aviso-cerrar', title: 'Cerrar', 'aria-label': 'Cerrar', on: { click: () => { fichaFija = ''; f.hidden = true; } } }, '×') : null),
+      ...(!p ? [h('p', { class: 'tenue' }, ent ? 'Ninguna conexión entrante desde este país ahora.' : 'Sin conexiones con este país ' + textoPeriodo(anPeriodo.valor()) + '.')] : [
+        h('div', { class: 'dato' }, h('span', null, ent ? 'Conexiones entrantes ahora' : 'Conexiones salientes'), h('span', { class: 'num' }, String(p.n))),
+        h('div', { class: 'dato' }, h('span', null, 'Direcciones IP'), h('span', { class: 'num' }, String(p.ips))),
+        ent ? null : h('div', { class: 'dato' }, h('span', null, 'Datos'), h('span', { class: 'num' }, bytes(p.u + p.d) + ' (↓ ' + bytes(p.d) + ' · ↑ ' + bytes(p.u) + ')')),
+        h('h2', { class: 'separa-arriba' }, ent ? 'Programas que las reciben' : 'Aplicaciones'), ...lista(p.apps, !ent),
+        h('h2', { class: 'separa-arriba' }, ent ? 'Desde' : 'Servidores'), ...lista(p.dest, !ent)])].filter(Boolean));
+    f.hidden = false;
+    if (ev) {
+      const r = f.parentElement.getBoundingClientRect(), w = f.offsetWidth, alto = f.offsetHeight;
+      let x = ev.clientX - r.left + 16, y = ev.clientY - r.top + 16;
+      if (x + w > r.width) x = ev.clientX - r.left - w - 16;
+      if (y + alto > r.height) y = Math.max(0, r.height - alto);
+      f.style.left = Math.max(0, x) + 'px'; f.style.top = y + 'px';
+    }
+  }
+  $('mapa').addEventListener('mousemove', (e) => { const c = e.target.dataset && e.target.dataset.c; if (!fichaFija && c) fichaPais(c, e); });
+  $('mapa').addEventListener('mouseleave', () => { if (!fichaFija) $('mapa-ficha').hidden = true; });
+  $('mapa').addEventListener('click', (e) => { const c = e.target.dataset && e.target.dataset.c; fichaFija = c || ''; if (c) fichaPais(c, e); else $('mapa-ficha').hidden = true; });
+  document.addEventListener('click', (e) => { if (fichaFija && !e.target.closest('.mapa-caja')) { fichaFija = ''; $('mapa-ficha').hidden = true; } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && fichaFija) { fichaFija = ''; $('mapa-ficha').hidden = true; } });
 
   $('an-dns-sw').addEventListener('click', async () => {
     const activo = $('an-dns-sw').getAttribute('aria-checked') !== 'true';
@@ -1413,26 +1497,24 @@
     const minB = minBytes(), enLista = todas.filter((s) => s.app === TODO || (s.total >= minB && conTexto([s.app])));
     $('an-cuenta').textContent = AF.app ? 'solo ' + AF.app : enLista.length < todas.length ? (enLista.length - 1) + ' de ' + (todas.length - 1) + ' aplicaciones en la lista' : '';
     const { g, w, alto } = lienzo(cv);
-    const n = hist ? Math.max(2, etqs.length) : 300, max = Math.max(1, ...vis.flatMap((s) => s.serie)) * 1.15, pie = hist ? 16 : 0;
-    g.strokeStyle = css.getPropertyValue('--linea').trim(); g.lineWidth = 1;
-    for (let i = 1; i < 4; i++) { const y = Math.round(((alto - pie) * i) / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    const n = hist ? Math.max(2, etqs.length) : 300;
+    const { x0, y } = ejes(g, css, w, alto, Math.max(0, ...vis.flatMap((s) => s.serie)), !hist, hist ? [] : [[0, '−5 min'], [0.2, '−4 min'], [0.4, '−3 min'], [0.6, '−2 min'], [0.8, '−1 min'], [1, 'ahora']]);
     const margen = hist ? 8 : 0;
-    const xh = (i) => margen + (i * (w - 2 * margen)) / (n - 1);
+    const xh = (i) => x0 + margen + (i * (w - x0 - 2 * margen)) / (n - 1);
     vis.forEach((s) => {
       const v = s.serie; if (!v.length) return;
-      const x = hist ? xh : (i) => w - ((v.length - 1 - i) * w) / (n - 1), y = (q) => alto - pie - 4 - (q / max) * (alto - pie - 10);
+      const x = hist ? xh : (i) => w - ((v.length - 1 - i) * (w - x0)) / (n - 1);
       g.beginPath(); v.forEach((q, i) => (i ? g.lineTo(x(i), y(q)) : g.moveTo(x(i), y(q))));
       g.strokeStyle = color(s.app, css); g.lineWidth = s.app === TODO ? 2 : 1.5; g.stroke();
       if (hist) { g.fillStyle = g.strokeStyle; v.forEach((q, i) => { g.beginPath(); g.arc(x(i), y(q), 2.2, 0, Math.PI * 2); g.fill(); }); }
     });
     g.fillStyle = css.getPropertyValue('--tx3').trim(); g.font = '10.5px ' + css.getPropertyValue('--mono');
-    g.fillText(hist ? bytes(max / 1.15) : bits(max / 1.15), 6, 13);
     if (hist && etqs.length) {
       const nombre = (t) => (d.modo === 'hora' ? t : t === diaHoy() ? 'hoy' : fechaDia(t));
       const marcas = etqs.length <= 8 ? etqs.map((_, i) => i) : [0, Math.round((etqs.length - 1) / 4), Math.round((etqs.length - 1) / 2), Math.round((3 * (etqs.length - 1)) / 4), etqs.length - 1];
       marcas.forEach((i) => {
         g.textAlign = i === 0 ? 'left' : i === etqs.length - 1 ? 'right' : 'center';
-        g.fillText(nombre(etqs[i]), etqs.length === 1 ? margen : xh(i), alto - 3);
+        g.fillText(nombre(etqs[i]), etqs.length === 1 ? x0 + margen : xh(i), alto - 3);
       });
       g.textAlign = 'left';
     }
@@ -1735,7 +1817,7 @@
   });
 
   // ---------- Ciclo de actualización ----------
-  const CADENCIA = { panel: 3000, apps: 2000, conexiones: 1500, servidores: 5000, analisis: 2000, juegos: 1500, exposicion: 6000, reglas: 0, registro: 2500, ajustes: 0 };
+  const CADENCIA = { juego: 1500, panel: 3000, apps: 2000, conexiones: 1500, servidores: 5000, analisis: 2000, juegos: 1500, exposicion: 6000, reglas: 0, registro: 2500, ajustes: 0 };
   let ultimaVista = 0, ocupado = false, avisoVista = false;
   function cadencia() {
     const base = CADENCIA[vista];
@@ -1767,6 +1849,7 @@
       }
       else if (vista === 'analisis') await cargarAn();
       else if (vista === 'juegos') { juegos = await api('juegos'); pintarJuegos(); }
+      else if (vista === 'juego') { juegos = await api('juegos'); pintarJuegos(); pintarJuego(); }
       else if (vista === 'exposicion') { const [x, sg] = await Promise.all([api('expuesto'), api('seguridad')]); pintarExp(x); pintarRev(sg); pintarRevPanel(sg); }
       else if (vista === 'registro') await cargarReg(false);
       else if (vista === 'reglas') await cargarReglas();
@@ -1786,6 +1869,7 @@
   }, 1000);
   window.addEventListener('resize', () => est && dibujar(est.serieD || [], est.serieU || []));
   ir('panel');
+  if (modoJuego) ponerJuego(true);
   refrescarEstado();
   cargarHistorial(true);
 })();

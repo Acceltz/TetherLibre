@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.2'
-$RevServidor = '9l'
+$RevServidor = '9m'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -646,6 +646,18 @@ function Reglas-Bloqueo {
     # Dominios que el usuario bloqueó (y sus subdominios): se rechazan con cualquier red mientras TetherLibre está abierto.
     $d = @($Ajustes.dominiosBloq | Where-Object { $_ -and (Dominio-Valido ([string]$_)) })
     if ($d.Count -gt 0) { @{ domain_suffix = $d; action = 'reject' } }
+    # IP bloqueadas en el cortafuegos: también se rechazan en el túnel (con el celular la conexión la abre sing-box, no el programa).
+    $ips = @($E.ipsBloq | Where-Object { $_ } | ForEach-Object { if ($_ -match ':') { "$_/128" } else { "$_/32" } })
+    if ($ips.Count -gt 0) { @{ ip_cidr = [object[]]$ips; action = 'reject' } }
+}
+function Sincronizar-Bloqueos([bool]$forzar) {
+    # Lee las reglas de TetherLibre del cortafuegos (también las que el usuario quitó o apagó en Windows) y, si cambiaron las
+    # IP bloqueadas, rehace el túnel. Cada 10 minutos o después de una acción.
+    if (-not $forzar -and $E.fwSincT -and ((Get-Date) - $E.fwSincT).TotalMinutes -lt 10) { return }
+    $E.fwSincT = Get-Date
+    $r = @(Reglas-Firewall); $E.reglasFw = $r
+    $ips = @($r | Where-Object { $_.activa -and $_.nombre -match '^TetherLibre · bloquear (\S+) \(salida\)$' } | ForEach-Object { $x = $null; if ([Net.IPAddress]::TryParse(($_.nombre -replace '^TetherLibre · bloquear (\S+) \(salida\)$', '$1'), [ref]$x)) { $x.ToString() } } | Sort-Object -Unique)
+    if ((@($E.ipsBloq) -join ',') -ne ($ips -join ',')) { $E.ipsBloq = $ips; if ($Proc.pc) { Reaplicar } }
 }
 function Config-PC([string]$modo) {
     $api = @{ clash_api = @{ external_controller = "127.0.0.1:$PuertoApi"; secret = $Ses.api; access_control_allow_origin = @($OrigenUI) } }
@@ -1250,7 +1262,11 @@ function Accion($c) {
             $ip = $null; if (-not [Net.IPAddress]::TryParse([string]$c.ip, [ref]$ip) -or [Net.IPAddress]::IsLoopback($ip)) { throw 'Dirección IP no válida.' }
             $id = Id-Regla "ip|$ip"; if (Regla-Existe $id) { return @{ ok = $true; regla = $id; yaExistia = $true } }
             New-NetFirewallRule -Name $id -DisplayName "TetherLibre · bloquear $ip (salida)" -Group 'TetherLibre' -Direction Outbound -RemoteAddress $ip.ToString() -Action Block -Profile Any -ErrorAction Stop | Out-Null
-            Evento 'info' "Cortafuegos: conexiones hacia $ip bloqueadas"
+            # Se comprueba que Windows la guardó con esa dirección antes de decir que quedó bloqueada.
+            $guardada = @(Get-NetFirewallRule -Name $id -ErrorAction Stop | Get-NetFirewallAddressFilter -ErrorAction Stop | ForEach-Object { $_.RemoteAddress })
+            if ($guardada -notcontains $ip.ToString()) { throw "Windows no guardó la regla para $ip (quedó: $($guardada -join ', '))." }
+            Evento 'info' "Cortafuegos: conexiones hacia $ip bloqueadas (también en el túnel de TetherLibre)"
+            Sincronizar-Bloqueos $true
             foreach ($x in @($E.snap | Where-Object { $_.ip -eq $ip.ToString() })) { try { [void](Clash 'DELETE' "/connections/$($x.id)") } catch { } }
             return @{ ok = $true; regla = $id }
         }
@@ -1268,6 +1284,7 @@ function Accion($c) {
             $r = Get-NetFirewallRule -Name $id -ErrorAction Stop; $n = [string]$r.DisplayName
             Remove-NetFirewallRule -Name $id -ErrorAction Stop
             Evento 'info' "Cortafuegos: se quitó la regla «$n»"
+            Sincronizar-Bloqueos $true
             return @{ ok = $true }
         }
         { $_ -in @('bloquear-dominio', 'desbloquear-dominio') } {
@@ -2243,7 +2260,7 @@ function Revisar-Revision {
             if ($graves.Count) { Alerta 'seguridad' "Posible malware: $($rr.resumen) $(@($graves | Select-Object -First 3) -join ' · ')$(if ($graves.Count -gt 3) { ' …' })" 'exposicion?revision=1' }
             else { Evento 'info' "Revisión de seguridad: $($rr.resumen)" }
         }
-    } elseif (-not $h -and (Get-Date) -ge $Revision.prox) { $Revision.prox = (Get-Date).AddHours(6); Pedir-Revision }
+    } elseif (-not $h -and (Get-Date) -ge $Revision.prox -and -not $E.modoJuego) { $Revision.prox = (Get-Date).AddHours(6); Pedir-Revision }
 }
 
 function Iniciar-Hilo($script, [object[]]$argumentos) {
@@ -2265,6 +2282,7 @@ function Asegurar-Hilos {
     Latido
     Revisar-Brechas
     Vigilar-Red
+    Sincronizar-Bloqueos $false
     Aplicar-Torrents $false
     if ($Ajustes.dnsLog -and (-not $Hilos.dns -or $Hilos.dns.asinc.IsCompleted)) {
         $Hilos.dnsActivo = $true
@@ -2697,6 +2715,7 @@ function Escribir-Diagnostico {
             ajustes = [ordered]@{ monitoreo = $Ajustes.monitoreo; discreto = $Ajustes.discreto; dns = $Ajustes.dns; bloqueadas = @($Ajustes.bloqueadas) }
             trafico = (Resumen-Trafico)
             pings = @(Resumen-Pings)
+            cortafuegos = [ordered]@{ ipsEnElTunel = @($E.ipsBloq); reglas = @($E.reglasFw | ForEach-Object { "$($_.nombre)$(if (-not $_.activa) { ' (apagada)' })" }) }
             sinTetherLibre = @($Actividad.brechas | Select-Object -Last 6 | ForEach-Object { [ordered]@{ desde = $_.desde; hasta = $_.hasta; estado = $_.estado; total = $_.total; error = $_.error; apps = @(if ($_.apps -is [hashtable]) { $_.apps.Keys }) } })
             analisis = [ordered]@{ protocolosLeidos = [bool]$Hilos.protosVivo; protosEnMemoria = $Protos.Count; conexionesConProtocolo = $E.connProto.Count
                 protocolosHoy = @($Datos.dia.protos.Keys); conversacionesHoy = $Datos.dia.conv.Count; dnsActivo = [bool]$Ajustes.dnsLog; dnsConsultas = $Dns.Count; dnsError = $Hilos.dnsError
@@ -2961,7 +2980,7 @@ function Estado {
         ajustes = $Ajustes; version = $Version; versionApp = $VersionApp; revision = $RevServidor; ui = $E.marcaUI; motorNuevo = [bool]$E.motorNuevo; actualizacion = @($E.pendientes); inicio = $E.inicio; confirmando = [bool]$E.confirmacion; reabrir = [bool]$E.reabrir
         redes = @($Redes.lista); redesError = $Redes.error
         alertas = @($E.alertas); limite = $E.limite; bloqueoLimite = @($E.bloqueoLimite.Keys); torrent = $E.torrent
-        arranque = $E.arranque; appsHoy = @($Datos.dia.apps.Keys).Count; vigilancia = $E.vigilancia
+        arranque = $E.arranque; modoJuego = [bool]$E.modoJuego; appsHoy = @($Datos.dia.apps.Keys).Count; vigilancia = $E.vigilancia
         listasMalware = [int]($Revision.malIp.Count + $Revision.malDom.Count + $Revision.malRed.Count)
         celApps = [ordered]@{ activo = [bool]$CelApps.activo; t = [string]$CelApps.t; error = [string]$CelApps.error; lista = @($CelApps.lista) }
         seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos
@@ -3081,6 +3100,8 @@ function Atender($ctx) {
             if ($null -ne $cuerpo.apagarAnclaje) { $Ajustes.apagarAnclaje = [bool]$cuerpo.apagarAnclaje }
             if ($null -ne $cuerpo.torrentCel) { $Ajustes.torrentCel = [bool]$cuerpo.torrentCel }
             if ($null -ne $cuerpo.alertaNueva) { $Ajustes.alertaNueva = [bool]$cuerpo.alertaNueva }
+            # Modo juego: la revisión completa de seguridad (firmas de cada programa) se aplaza hasta que termine.
+            if ($null -ne $cuerpo.modoJuego) { $E.modoJuego = [bool]$cuerpo.modoJuego; Evento 'info' "Modo juego $(if ($E.modoJuego) { 'activo' } else { 'apagado' })" }
             if ($null -ne $cuerpo.torrent) {
                 $Ajustes.torrent = Torrent-Valido (A-Tabla $cuerpo.torrent); Guardar-Ajustes; Aplicar-Torrents $true
                 Evento 'info' "Torrents: red local $(if ($Ajustes.torrent.lan) { 'bloqueada' } else { 'permitida' }), entrantes $(if ($Ajustes.torrent.entrantes) { 'bloqueadas' } else { 'permitidas' }), límite $(if ($Ajustes.torrent.limite) { "$($Ajustes.torrent.limite) MB por día" } else { 'ninguno' })"

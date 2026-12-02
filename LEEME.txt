@@ -143,6 +143,10 @@ Tráfico       Junta en pestañas Conexiones, Servidores y el análisis:
               las conexiones entrantes del momento (la base de países es de
               DB-IP, licencia CC BY 4.0, y se baja una vez al mes la primera vez
               que se abre el mapa; el mapa es de Natural Earth).
+              Al pasar el mouse sobre un país aparece su resumen: conexiones,
+              direcciones, datos, aplicaciones y servidores (o, en entrantes,
+              los programas que las reciben y desde dónde); con un clic queda
+              fija y se cierra con la ×, Escape o un clic fuera del mapa.
               Todas las pestañas tienen los mismos filtros: aplicación,
               protocolo, TCP o UDP, consumo mínimo en MB y búsqueda; se recuerdan
               al cerrar. El visor de capturas filtra por protocolo, TCP/UDP,
@@ -150,7 +154,9 @@ Tráfico       Junta en pestañas Conexiones, Servidores y el análisis:
               Aplicaciones, Servidores, Análisis y el Panel se pueden ver de hoy,
               ayer, 7 días, 30 días, todo el historial o un día guardado. La
               gráfica muestra el tráfico en vivo, por hora (un día) o por día
-              (varios días). Nada se pierde al cambiar el día.
+              (varios días), con marcas de velocidad o de datos a la izquierda y
+              de tiempo abajo, igual que la de velocidad del Panel. Nada se
+              pierde al cambiar el día.
 Juegos        Ping, mínimo, jitter, pérdida y picos a los servidores de League of
               Legends y Valorant (a equipos de la red de Riot en la ciudad de cada
               servidor), de Fortnite (a los puntos de ping que publica Epic Games
@@ -183,7 +189,7 @@ Acciones:
     huella del archivo, no se sube) y cerrarlo.
   - Servidor o conexión: bloquear el dominio con sus subdominios (mientras
     TetherLibre está abierto, con cualquier red), bloquear la IP en el
-    cortafuegos, cortar todas las conexiones de un programa, medir el ping y
+    cortafuegos (también se rechaza dentro del túnel de TetherLibre), cortar todas las conexiones de un programa, medir el ping y
     ver la IP en AbuseIPDB o ipinfo, o el dominio en VirusTotal.
   - Puerto abierto: cerrarlo para conexiones que llegan desde la red (regla del
     cortafuegos) o abrir el ajuste de Windows que lo controla.
@@ -216,6 +222,10 @@ AVISOS Y LÍMITES
     cualquier red (al pasarlo quedan sin red hasta el día siguiente). Todo
     viene permitido; usa el cortafuegos de Windows y se quita al apagarlo o al
     desinstalar TetherLibre.
+Modo juego    Botón arriba a la derecha: deja una sola vista con el ping de la
+              partida, la velocidad y el estado de la conexión, esconde el menú,
+              solo muestra avisos de seguridad y de límites, y aplaza la
+              revisión completa de seguridad hasta que se apague.
 Ajustes       Monitoreo de red, modo discreto, DNS cifrado, tema claro u oscuro,
               iniciar con Windows, columnas de las tablas, acceso directo,
               historial y cierre. En todas las tablas: clic en un título para
