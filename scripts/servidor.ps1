@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.1'
-$RevServidor = '9h'
+$RevServidor = '9i'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -63,6 +63,8 @@ $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
+$E.bloqueoLimite = @{}; $E.alertas = New-Object Collections.ArrayList; $E.alertaId = 0; $E.avisosLimite = @{}; $E.malVistos = @{}
+$AppsConocidas = @{}
 # Historial: los días anteriores se leen en segundo plano y quedan sumados por periodo; resumen.json guarda los totales de cada día.
 $ArchResumen = Join-Path $DirConsumo 'resumen.json'
 $Resumen = @{}
@@ -76,6 +78,9 @@ $Eventos = New-Object Collections.ArrayList
 $RegHist = New-Object Collections.ArrayList
 $MaxRegHist = 30000
 $CacheHuellas = @{}
+$Revision = [hashtable]::Synchronized(@{ resultado = $null; hilo = $null; estado = 'sin revisar'; prox = (Get-Date).AddSeconds(90); malIp = @{}; malDom = @{} })
+$Protegidos = @('system', 'idle', 'registry', 'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'lsaiso', 'svchost', 'explorer', 'dwm', 'fontdrvhost', 'sing-box',
+    'powershell', 'pwsh', 'tetherlibre', 'adb', 'msedgewebview2', 'msmpeng', 'conhost', 'sihost', 'taskhostw', 'ctfmon', 'searchhost', 'startmenuexperiencehost', 'runtimebroker', 'spoolsv')
 # Puertos conocidos: qué son y qué conviene hacer. Lo que no está aquí se muestra sin descripción.
 $PuertosConocidos = @{
     'TCP|135'  = @('RPC de Windows (lo usan servicios internos)', 'normal', 'El cortafuegos lo cierra para internet; no lo abras en el router.')
@@ -583,7 +588,8 @@ function Probar-Canal {
 # ======================= PC =======================
 function Cargar-Ajustes {
     $a = A-Tabla (Leer-Json (Join-Path $DirDatos 'ajustes.json'))
-    $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true }
+    $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true
+           dominiosBloq = @(); limiteCel = @{ dia = 0; mes = 0; corte = 1; accion = 'avisar' }; limitesApp = @{}; alertaNueva = $true }
     if ($a) {
         if ($a.ContainsKey('discreto')) { $r.discreto = [bool]$a.discreto }
         if ($a.ContainsKey('quicTcp')) { $r.quicTcp = [bool]$a.quicTcp }
@@ -593,13 +599,31 @@ function Cargar-Ajustes {
         if ($a.ContainsKey('dnsLog')) { $r.dnsLog = [bool]$a.dnsLog }
         if ($a.ContainsKey('apagarAnclaje')) { $r.apagarAnclaje = [bool]$a.apagarAnclaje }
         if ($a.ContainsKey('torrentCel')) { $r.torrentCel = [bool]$a.torrentCel }
+        if ($a.dominiosBloq) { $r.dominiosBloq = @($a.dominiosBloq | Where-Object { Dominio-Valido $_ } | Select-Object -First 300) }
+        if ($a.limiteCel -is [hashtable]) { $r.limiteCel = Limite-Valido $a.limiteCel }
+        if ($a.limitesApp -is [hashtable]) { foreach ($k in @($a.limitesApp.Keys)) { $v = 0.0; if ((Nombre-Valido $k) -and [double]::TryParse([string]$a.limitesApp[$k], [ref]$v) -and $v -gt 0) { $r.limitesApp[$k] = $v } } }
+        if ($a.ContainsKey('alertaNueva')) { $r.alertaNueva = [bool]$a.alertaNueva }
         if (@('activo', 'apagado') -contains [string]$a.dnsLogPrevio) { $r.dnsLogPrevio = [string]$a.dnsLogPrevio }
     }
     return $r
 }
-function Guardar-Ajustes { Escribir-Texto (Join-Path $DirDatos 'ajustes.json') (ConvertTo-Json -InputObject $Ajustes -Depth 3) }
+function Guardar-Ajustes { Escribir-Texto (Join-Path $DirDatos 'ajustes.json') (ConvertTo-Json -InputObject $Ajustes -Depth 4) }
 function Nombre-Valido([string]$n) { return ($n -match '^[A-Za-z0-9 _.()\-]{1,80}\.exe$') }
+function Dominio-Valido([string]$d) { return ($d.Length -le 200 -and $d -match '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$') }
+function Limite-Valido($l) {
+    $o = @{ dia = 0.0; mes = 0.0; corte = 1; accion = 'avisar' }
+    $v = 0.0; if ([double]::TryParse([string]$l.dia, [ref]$v) -and $v -ge 0) { $o.dia = $v }
+    $v = 0.0; if ([double]::TryParse([string]$l.mes, [ref]$v) -and $v -ge 0) { $o.mes = $v }
+    $c = 0; if ([int]::TryParse([string]$l.corte, [ref]$c) -and $c -ge 1 -and $c -le 28) { $o.corte = $c }
+    if ([string]$l.accion -in @('avisar', 'apagar')) { $o.accion = [string]$l.accion }
+    return $o
+}
 
+function Reglas-Bloqueo {
+    # Dominios que el usuario bloqueó (y sus subdominios): se rechazan con cualquier red mientras TetherLibre está abierto.
+    $d = @($Ajustes.dominiosBloq | Where-Object { $_ -and (Dominio-Valido ([string]$_)) })
+    if ($d.Count -gt 0) { @{ domain_suffix = $d; action = 'reject' } }
+}
 function Config-PC([string]$modo) {
     $api = @{ clash_api = @{ external_controller = "127.0.0.1:$PuertoApi"; secret = $Ses.api; access_control_allow_origin = @($OrigenUI) } }
     if ($modo -eq 'monitor') {
@@ -609,7 +633,7 @@ function Config-PC([string]$modo) {
             inbounds = @(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30', 'fdfe:dcba:9876::1/126'); mtu = 9000
                             auto_route = $true; strict_route = $false; dns_mode = 'disabled'; stack = 'mixed'; udp_timeout = '1m' })
             outbounds = @(@{ type = 'direct'; tag = 'directo' })
-            route = [ordered]@{ rules = @(@{ action = 'sniff' }, @{ ip_cidr = $RangoTun; action = 'reject' }); final = 'directo'; auto_detect_interface = $true; find_process = $true }
+            route = [ordered]@{ rules = @(@(@{ action = 'sniff' }, @{ ip_cidr = $RangoTun; action = 'reject' }) + @(Reglas-Bloqueo)); final = 'directo'; auto_detect_interface = $true; find_process = $true }
             experimental = $api
         }
         return (ConvertTo-Json -InputObject $cfg -Depth 10)
@@ -622,7 +646,9 @@ function Config-PC([string]$modo) {
     # QUIC (HTTP/3 por UDP 443) viaja dentro del canal USB, que es TCP: se corta y se vuelve lento. Al rechazarlo, el navegador
     # y los programas usan HTTPS normal por TCP, que pasa por el canal de forma estable.
     if ($Ajustes.quicTcp) { [void]$reglas.Add(@{ network = 'udp'; port = 443; action = 'reject' }) }
-    if (@($Ajustes.bloqueadas).Count -gt 0) { [void]$reglas.Add(@{ process_name = @($Ajustes.bloqueadas); action = 'reject' }) }
+    $bloq = @(@($Ajustes.bloqueadas) + @($E.bloqueoLimite.Keys) | Where-Object { $_ } | Select-Object -Unique)
+    if ($bloq.Count -gt 0) { [void]$reglas.Add(@{ process_name = $bloq; action = 'reject' }) }
+    foreach ($x in @(Reglas-Bloqueo)) { [void]$reglas.Add($x) }
     if ($Ajustes.discreto) {
         [void]$reglas.Add(@{ domain_suffix = $Discretos; action = 'reject' })
         # La prueba de internet de Windows (HTTP sin cifrar a msftconnecttest) se contesta en el PC: no sale por el celular.
@@ -676,6 +702,7 @@ function Detener-Todo {
 function Reaplicar {
     Guardar-Ajustes
     if ($S.fase -eq 'conectado') { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Aplicando los ajustes' }
+    elseif ($Proc.modo -eq 'monitor' -and $Ajustes.monitoreo) { Detener-PC; $E.monitorEspera = [datetime]::MinValue }
     if (-not $Ajustes.monitoreo -and $Proc.modo -eq 'monitor') { Detener-PC; Evento 'info' 'Monitoreo de red apagado' }
 }
 
@@ -708,6 +735,7 @@ function Asegurar-Dia {
 
 function Guardar-Dia {
     if (-not $Datos.dia) { return }
+    if ($E.appsCambio) { try { Escribir-Texto (Join-Path $DirDatos 'apps-conocidas.json') (ConvertTo-Json -InputObject $AppsConocidas -Compress); $E.appsCambio = $false } catch { } }
     try {
         # Las series por hora se guardan como listas simples de números.
         $c = @{}; foreach ($k in @($Datos.dia.Keys)) { $c[$k] = $Datos.dia[$k] }
@@ -779,6 +807,7 @@ function Medir {
             elseif (($ahora - $ini.ToLocalTime()).TotalSeconds -gt 5) { $pi = @{ p = (Proto-Puerto $red $pto); c = '' } }
         }
         if ($pi) { $protoNuevo[$id] = $pi }
+        if (-not $prev -and ($Revision.malIp.Count -or $Revision.malDom.Count)) { try { Revisar-Destino $nombre $destino $ip } catch { } }
         $proto = if ($pi) { $pi.p } else { Proto-Puerto $red $pto }
         if (-not $prev) {
             $xp = Sumar $Datos.dia.protos $proto 0 0; $xp.n = [int]$xp.n + 1
@@ -799,6 +828,11 @@ function Medir {
             [void](Sumar $Datos.dia.protos $proto $du $dd)
             $a = Sumar $Datos.sesion $nombre $du $dd; $a.r = $ruta
             $a = Sumar $Datos.dia.apps $nombre $du $dd; $a.r = $ruta
+            if ($Proc.modo -eq 'celular') { [void](Sumar $Datos.dia.appsCel $nombre $du $dd) }
+            if (-not $AppsConocidas.ContainsKey($nombre)) {
+                $AppsConocidas[$nombre] = (Get-Date).ToString('yyyy-MM-dd'); $E.appsCambio = $true
+                if ($E.appsListas -and $Ajustes.alertaNueva -and $nombre -notin @('Sin identificar', 'Conexiones breves')) { Alerta 'aviso' "Primera vez que $nombre usa internet$(if ($ruta -and $ruta -ne $nombre) { " ($ruta)" })." }
+            }
             if (-not $Datos.dia.hosts.ContainsKey($destino) -and $Datos.dia.hosts.Count -ge 3000) { $destino = '(otros destinos)' }
             $h = Sumar $Datos.dia.hosts $destino $du $dd
             $h.t = $ahora.ToString('yyyy-MM-ddTHH:mm:ss')
@@ -857,7 +891,7 @@ function A-Serie($v) {
 }
 function Acum-Vacio { return @{ apps = @{}; hosts = @{}; protos = @{}; conv = @{}; ah = @{}; horas = @{}; horasCel = ([Array]::CreateInstance([double], 48)); cel = @{ u = 0.0; d = 0.0 } } }
 function Normalizar-Dia($d) {
-    foreach ($k in @('apps', 'hosts', 'protos', 'conv', 'ah', 'horas')) { if ($d[$k] -isnot [hashtable]) { $d[$k] = @{} } }
+    foreach ($k in @('apps', 'hosts', 'protos', 'conv', 'ah', 'appsCel', 'horas')) { if ($d[$k] -isnot [hashtable]) { $d[$k] = @{} } }
     if ($d.cel -isnot [hashtable]) { $d.cel = @{ u = 0.0; d = 0.0 } }
     foreach ($k in @($d.horas.Keys)) { $d.horas[$k] = A-Serie $d.horas[$k] }
     $d.horasCel = A-Serie $d.horasCel
@@ -1026,7 +1060,9 @@ function Lista-Apps([string]$rango = 'hoy') {
     $r = New-Object Collections.ArrayList
     foreach ($k in @($tabla.Keys)) {
         [void]$r.Add([ordered]@{ app = $k; ruta = [string]$tabla[$k].r; u = [double]$tabla[$k].u; d = [double]$tabla[$k].d
-                                 activas = [int]$activas[$k]; bloqueada = ($bloq -contains $k) })
+                                 activas = [int]$activas[$k]; bloqueada = ($bloq -contains $k)
+                                 cel = $(if ($Datos.dia.appsCel[$k]) { [double]$Datos.dia.appsCel[$k].u + [double]$Datos.dia.appsCel[$k].d } else { 0 })
+                                 limite = $(if ($Ajustes.limitesApp -and $Ajustes.limitesApp.ContainsKey($k)) { [double]$Ajustes.limitesApp[$k] } else { $null }); limitada = $E.bloqueoLimite.ContainsKey($k) })
     }
     foreach ($b in $bloq) { if (-not $tabla.ContainsKey($b)) { [void]$r.Add([ordered]@{ app = $b; ruta = ''; u = 0; d = 0; activas = 0; bloqueada = $true }) } }
     return , @($r | Sort-Object { - ($_.u + $_.d) })
@@ -1071,6 +1107,163 @@ function Lista-Hosts([string]$rango = 'hoy', [string]$app = '') {
     }
     $lista = @($r | Sort-Object { - ($_.u + $_.d) } | Select-Object -First 5000)
     return [ordered]@{ lista = $lista; aproximado = $aprox; total = $r.Count }
+}
+
+# ======================= Acciones =======================
+function Alerta([string]$tipo, [string]$msg) {
+    # Evento que además se avisa en el panel y junto al reloj.
+    Evento $tipo $msg
+    $E.alertaId++
+    [void]$E.alertas.Add([ordered]@{ id = $E.alertaId; t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); msg = $msg })
+    while ($E.alertas.Count -gt 20) { $E.alertas.RemoveAt(0) }
+}
+function Cargar-AppsConocidas {
+    $t = A-Tabla (Leer-Json (Join-Path $DirDatos 'apps-conocidas.json'))
+    if ($t -is [hashtable]) { foreach ($k in $t.Keys) { $AppsConocidas[$k] = $t[$k] } }
+    foreach ($f in @($Resumen.Keys)) { $ap = $Resumen[$f].apps; if ($ap -is [hashtable]) { foreach ($k in $ap.Keys) { if (-not $AppsConocidas.ContainsKey($k)) { $AppsConocidas[$k] = $f } } } }
+    if ($Datos.dia) { foreach ($k in @($Datos.dia.apps.Keys)) { if (-not $AppsConocidas.ContainsKey($k)) { $AppsConocidas[$k] = $Datos.dia.fecha } } }
+    $E.appsListas = $true; $E.appsCambio = $true
+}
+function Inicio-Ciclo([int]$corte) {
+    $h = (Get-Date).Date; $d = New-Object DateTime($h.Year, $h.Month, [math]::Min([math]::Max($corte, 1), 28))
+    if ($h.Day -lt $corte) { $d = $d.AddMonths(-1) }
+    return $d.ToString('yyyy-MM-dd')
+}
+function Revisar-Limites {
+    # Límites de datos del celular (por día y por ciclo del plan) y por aplicación.
+    if ($E.limT -and (Get-Date) -lt $E.limT) { return }
+    $E.limT = (Get-Date).AddSeconds(10)
+    Asegurar-Dia
+    $hoyF = [string]$Datos.dia.fecha; $l = $Ajustes.limiteCel; $mb = 1048576
+    $dia = ([double]$Datos.dia.cel.u + [double]$Datos.dia.cel.d) / $mb
+    $ini = Inicio-Ciclo ([int]$l.corte); $mes = $dia
+    foreach ($f in @($Resumen.Keys)) { if ($f -ge $ini -and $f -lt $hoyF) { $r = $Resumen[$f]; $mes += ([double]$r.cu + [double]$r.cd) / $mb } }
+    $E.limite = [ordered]@{ dia = [math]::Round($dia, 1); mes = [math]::Round($mes, 1); desde = $ini; topeDia = [double]$l.dia; topeMes = [double]$l.mes; accion = [string]$l.accion }
+    foreach ($par in @(@('dia', $dia, [double]$l.dia, 'hoy', $hoyF), @('mes', $mes, [double]$l.mes, "desde el $ini", $ini))) {
+        if ($par[2] -le 0) { continue }
+        $pct = $par[1] / $par[2]; $clave = "$($par[0])|$($par[4])|$($par[2])"
+        if ($pct -ge 1 -and $E.avisosLimite[$clave] -ne 100) {
+            $E.avisosLimite[$clave] = 100
+            Alerta 'aviso' "Límite de datos del celular alcanzado: $([math]::Round($par[1])) MB $($par[3]) (límite $($par[2]) MB)."
+            if ($l.accion -eq 'apagar' -and $S.quiere) { $S.quiere = $false; Evento 'aviso' 'Datos del celular apagados por el límite de datos' }
+        } elseif ($pct -ge 0.8 -and $pct -lt 1 -and -not $E.avisosLimite[$clave]) {
+            $E.avisosLimite[$clave] = 80; Alerta 'aviso' "Vas en el $([math]::Round($pct * 100))% del límite de datos del celular $($par[3]) ($([math]::Round($par[1])) de $($par[2]) MB)."
+        }
+    }
+    $cambio = $false
+    foreach ($k in @($Ajustes.limitesApp.Keys)) {
+        $x = $Datos.dia.appsCel[$k]; $usado = if ($x) { ([double]$x.u + [double]$x.d) / $mb } else { 0 }
+        if ($usado -ge [double]$Ajustes.limitesApp[$k] -and -not $E.bloqueoLimite.ContainsKey($k)) {
+            $E.bloqueoLimite[$k] = $hoyF; $cambio = $true
+            Alerta 'aviso' "$k llegó a su límite de $($Ajustes.limitesApp[$k]) MB con los datos del celular: queda bloqueado en el celular hasta mañana."
+        }
+    }
+    foreach ($k in @($E.bloqueoLimite.Keys)) { if ($E.bloqueoLimite[$k] -ne $hoyF -or -not $Ajustes.limitesApp.ContainsKey($k)) { $E.bloqueoLimite.Remove($k); $cambio = $true } }
+    if ($cambio -and $S.fase -eq 'conectado') { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Aplicando los límites por aplicación' }
+}
+function Ruta-App([string]$app, [string]$ruta) {
+    # Ruta del programa: la que registró el monitoreo o la del proceso abierto.
+    if ($ruta -and $ruta -match '^[A-Za-z]:\\' -and $ruta -match '(?i)\.exe$' -and (Test-Path -LiteralPath $ruta -PathType Leaf)) { return $ruta }
+    if ($app) {
+        foreach ($t in @($Datos.dia.apps, $Datos.sesion)) { $x = $t[$app]; if ($x -and $x.r -and ([string]$x.r -match '^[A-Za-z]:\\') -and (Test-Path -LiteralPath ([string]$x.r) -PathType Leaf)) { return [string]$x.r } }
+        $n = $app -replace '(?i)\.exe$', ''
+        $p = @(Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1)
+        if ($p.Count) { return [string]$p[0].Path }
+    }
+    return $null
+}
+function Protegido([string]$app) { return ($Protegidos -contains (($app -replace '(?i)\.exe$', '').ToLower())) }
+function Reglas-Firewall {
+    $l = New-Object Collections.ArrayList
+    try {
+        foreach ($r in @(Get-NetFirewallRule -Group 'TetherLibre' -ErrorAction Stop)) {
+            [void]$l.Add([ordered]@{ id = [string]$r.Name; nombre = [string]$r.DisplayName; direccion = $(if ([string]$r.Direction -eq 'Inbound') { 'entrada' } else { 'salida' }); activa = ([string]$r.Enabled -eq 'True') })
+        }
+    } catch { }
+    return , $l.ToArray()
+}
+function Nuevo-Id { return 'TetherLibre-' + [guid]::NewGuid().ToString('N').Substring(0, 12) }
+function Accion($c) {
+    # Acciones que el usuario pide desde el panel. Devuelve el resultado o lanza un error con el motivo.
+    $acc = [string]$c.accion; $app = [string]$c.app
+    if ($app.Length -gt 120) { throw 'Nombre de programa no válido.' }
+    switch ($acc) {
+        'bloquear-programa' {
+            $ruta = Ruta-App $app ([string]$c.ruta)
+            if (-not $ruta) { throw 'No encontré el archivo del programa: ábrelo o úsalo un momento para que TetherLibre lo registre.' }
+            if (Protegido (Split-Path -Leaf $ruta)) { throw 'Ese programa es parte de Windows o de TetherLibre: bloquearlo dañaría el equipo.' }
+            $id = Nuevo-Id
+            New-NetFirewallRule -Name $id -DisplayName "TetherLibre · bloquear $(Split-Path -Leaf $ruta) (todas las redes)" -Group 'TetherLibre' -Direction Outbound -Program $ruta -Action Block -Profile Any -ErrorAction Stop | Out-Null
+            Evento 'info' "Cortafuegos: $(Split-Path -Leaf $ruta) bloqueado en todas las redes"
+            foreach ($x in @($E.snap | Where-Object { $_.ruta -eq $ruta })) { try { [void](Clash 'DELETE' "/connections/$($x.id)") } catch { } }
+            return @{ ok = $true; regla = $id }
+        }
+        'bloquear-ip' {
+            $ip = $null; if (-not [Net.IPAddress]::TryParse([string]$c.ip, [ref]$ip) -or [Net.IPAddress]::IsLoopback($ip)) { throw 'Dirección IP no válida.' }
+            $id = Nuevo-Id
+            New-NetFirewallRule -Name $id -DisplayName "TetherLibre · bloquear $ip (salida)" -Group 'TetherLibre' -Direction Outbound -RemoteAddress $ip.ToString() -Action Block -Profile Any -ErrorAction Stop | Out-Null
+            Evento 'info' "Cortafuegos: conexiones hacia $ip bloqueadas"
+            foreach ($x in @($E.snap | Where-Object { $_.ip -eq $ip.ToString() })) { try { [void](Clash 'DELETE' "/connections/$($x.id)") } catch { } }
+            return @{ ok = $true; regla = $id }
+        }
+        'cerrar-puerto' {
+            $pt = 0; if (-not [int]::TryParse([string]$c.puerto, [ref]$pt) -or $pt -lt 1 -or $pt -gt 65535) { throw 'Puerto no válido.' }
+            $pr = ([string]$c.proto).ToUpper(); if ($pr -notin @('TCP', 'UDP')) { throw 'Protocolo no válido.' }
+            if ($pt -eq $PuertoUI) { throw 'Ese puerto es el del panel de TetherLibre (solo escucha en este equipo).' }
+            $id = Nuevo-Id
+            New-NetFirewallRule -Name $id -DisplayName "TetherLibre · cerrar $pr $pt (entrada)" -Group 'TetherLibre' -Direction Inbound -LocalPort $pt -Protocol $pr -Action Block -Profile Any -ErrorAction Stop | Out-Null
+            Evento 'info' "Cortafuegos: puerto $pr $pt cerrado para conexiones entrantes"
+            return @{ ok = $true; regla = $id }
+        }
+        'quitar-regla' {
+            $id = [string]$c.id; if ($id -notmatch '^TetherLibre-[0-9a-f]{12}$') { throw 'Regla no válida.' }
+            $r = Get-NetFirewallRule -Name $id -ErrorAction Stop; $n = [string]$r.DisplayName
+            Remove-NetFirewallRule -Name $id -ErrorAction Stop
+            Evento 'info' "Cortafuegos: se quitó la regla «$n»"
+            return @{ ok = $true }
+        }
+        { $_ -in @('bloquear-dominio', 'desbloquear-dominio') } {
+            $d = ([string]$c.dominio).Trim().ToLower().TrimEnd('.') -replace '^\*\.', ''
+            if (-not (Dominio-Valido $d)) { throw 'Nombre de dominio no válido.' }
+            $l = @($Ajustes.dominiosBloq | Where-Object { $_ -ne $d })
+            if ($acc -eq 'bloquear-dominio') { if ($l.Count -ge 300) { throw 'Límite de 300 dominios.' }; $l += $d }
+            $Ajustes.dominiosBloq = $l
+            Evento 'info' "$d $(if ($acc -eq 'bloquear-dominio') { 'bloqueado (con sus subdominios)' } else { 'desbloqueado' })"
+            Reaplicar
+            return @{ ok = $true }
+        }
+        'terminar' {
+            $n = $app -replace '(?i)\.exe$', ''
+            if (-not $n -or (Protegido $n)) { throw 'Ese programa es parte de Windows o de TetherLibre: no se cierra desde aquí.' }
+            $ps = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
+            if (-not $ps.Count) { throw "$app no está abierto." }
+            $ps | Stop-Process -Force -ErrorAction SilentlyContinue
+            Evento 'info' "$app cerrado desde TetherLibre ($($ps.Count) procesos)"
+            return @{ ok = $true; procesos = $ps.Count }
+        }
+        'ubicacion' {
+            $ruta = Ruta-App $app ([string]$c.ruta); if (-not $ruta) { throw 'No encontré el archivo del programa.' }
+            Start-Process explorer.exe -ArgumentList "/select,`"$ruta`""
+            return @{ ok = $true }
+        }
+        'huella' {
+            $ruta = Ruta-App $app ([string]$c.ruta); if (-not $ruta) { throw 'No encontré el archivo del programa.' }
+            return @{ ok = $true; sha256 = (Get-FileHash -LiteralPath $ruta -Algorithm SHA256).Hash.ToLower(); ruta = $ruta }
+        }
+        'cortar-app' {
+            $n = 0; foreach ($x in @($E.snap | Where-Object { $_.app -eq $app })) { try { [void](Clash 'DELETE' "/connections/$($x.id)"); $n++ } catch { } }
+            return @{ ok = $true; cortadas = $n }
+        }
+        'limite-app' {
+            if (-not (Nombre-Valido $app)) { throw 'Nombre de programa no válido.' }
+            $mbx = 0.0; [void][double]::TryParse([string]$c.mb, [ref]$mbx)
+            if ($mbx -gt 0) { $Ajustes.limitesApp[$app] = [math]::Round($mbx, 1); Evento 'info' "Límite para $app con el celular: $([math]::Round($mbx, 1)) MB por día" }
+            else { $Ajustes.limitesApp.Remove($app); Evento 'info' "Se quitó el límite de $app" }
+            Guardar-Ajustes; $E.limT = [datetime]::MinValue
+            return @{ ok = $true }
+        }
+        default { throw 'Acción no válida.' }
+    }
 }
 
 function Lista-Historial {
@@ -1636,7 +1829,6 @@ $LectorCelApps = {
 
 # Revisión de seguridad: firma digital y ubicación de cada programa que usó la red, y destinos comparados con listas
 # públicas de servidores de malware (abuse.ch). Corre en segundo plano y deja el resultado en diagnostico\revision-seguridad.json.
-$Revision = [hashtable]::Synchronized(@{ resultado = $null; hilo = $null; estado = 'sin revisar'; prox = (Get-Date).AddSeconds(90) })
 $RevisorSeguridad = {
     param($Rev, $Hilos, [object[]]$programas, [string[]]$hosts, [string[]]$ips, [string[]]$conv, [string]$dirListas, [string]$salida, [string]$periodo)
     $utf8 = New-Object Text.UTF8Encoding $false
@@ -1723,7 +1915,22 @@ $RevisorSeguridad = {
     $res.resumen = if ($nr) { "$nr hallazgos de riesgo y $nv para revisar." } elseif ($nv) { "Ningún destino aparece en las listas de malware. $nv puntos para revisar." } else { 'Ningún destino aparece en las listas de malware y todos los programas que usaron la red están firmados.' }
     if ($sinListas) { $res.resumen += ' No se pudieron bajar las listas de malware: los destinos no se compararon.' }
     try { [IO.File]::WriteAllText($salida, (ConvertTo-Json -InputObject $res -Depth 6), $utf8) } catch { }
+    # Las listas quedan en memoria para revisar cada conexión nueva en el momento.
+    $Rev.malIp = $malIp; $Rev.malDom = $malDom
     $Rev.resultado = $res
+}
+function Revisar-Destino([string]$app, [string]$host0, [string]$ip) {
+    # Cada conexión nueva se compara con las listas de malware ya bajadas; un aviso por programa y destino.
+    $hit = $null; $dest = $host0
+    if ($ip -and $Revision.malIp.ContainsKey($ip)) { $hit = $Revision.malIp[$ip]; $dest = if ($host0 -and $host0 -ne $ip) { "$host0 ($ip)" } else { $ip } }
+    elseif ($host0 -and $host0 -match '[a-zA-Z]') {
+        $x = $host0.ToLower()
+        while ($x -and -not $hit) { if ($Revision.malDom.ContainsKey($x)) { $hit = $Revision.malDom[$x] }; $i = $x.IndexOf('.'); if ($i -lt 0) { break }; $x = $x.Substring($i + 1); if ($x.IndexOf('.') -lt 0) { break } }
+    }
+    if (-not $hit) { return }
+    $k = "$app|$dest"; if ($E.malVistos.ContainsKey($k)) { return }
+    $E.malVistos[$k] = Get-Date
+    Alerta 'seguridad' "Posible malware: $app se conectó a $dest, que aparece en $hit. Puedes cortarlo o bloquearlo desde Conexiones › Acciones."
 }
 function Pedir-Revision {
     if ($Revision.hilo) { return }
@@ -1743,7 +1950,12 @@ function Revisar-Revision {
     if ($h -and $h.asinc.IsCompleted) {
         try { [void]$h.ps.EndInvoke($h.asinc) } catch { Evento 'error' "La revisión de seguridad falló: $($_.Exception.Message)" }
         Liberar-Hilo $h; $Revision.hilo = $null; $Revision.estado = 'lista'; $Revision.prox = (Get-Date).AddHours(6)
-        if ($Revision.resultado) { Evento $(if ($Revision.resultado.resumen -match 'riesgo') { 'seguridad' } else { 'info' }) "Revisión de seguridad: $($Revision.resultado.resumen)" }
+        $rr = $Revision.resultado
+        if ($rr) {
+            $graves = @(@($rr.destinos | ForEach-Object { "$($_.destino) ($($_.lista))" }) + @($rr.programas | Where-Object { $_.nivel -eq 'riesgo' } | ForEach-Object { "$($_.app): $(@($_.motivos) -join ', ')" }))
+            if ($graves.Count) { Alerta 'seguridad' "Posible malware: $($rr.resumen) $(@($graves | Select-Object -First 3) -join ' · ')$(if ($graves.Count -gt 3) { ' …' }) Revisa Exposición › Revisión de seguridad." }
+            else { Evento 'info' "Revisión de seguridad: $($rr.resumen)" }
+        }
     } elseif (-not $h -and (Get-Date) -ge $Revision.prox) { $Revision.prox = (Get-Date).AddHours(6); Pedir-Revision }
 }
 
@@ -2402,6 +2614,7 @@ function Estado {
         modo = $Proc.modo; red = (Red-Actual); celSesion = @{ u = $T.celU; d = $T.celD }; hoyCel = $Datos.dia.cel
         ajustes = $Ajustes; version = $Version; versionApp = $VersionApp; revision = $RevServidor; ui = $E.marcaUI; motorNuevo = [bool]$E.motorNuevo; actualizacion = @($E.pendientes); inicio = $E.inicio; confirmando = [bool]$E.confirmacion; reabrir = [bool]$E.reabrir
         redes = @($Redes.lista); redesError = $Redes.error
+        alertas = @($E.alertas); limite = $E.limite; bloqueoLimite = @($E.bloqueoLimite.Keys)
         celApps = [ordered]@{ activo = [bool]$CelApps.activo; t = [string]$CelApps.t; error = [string]$CelApps.error; lista = @($CelApps.lista) }
         seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos
                                 bloqueada = ((Get-Date) -lt $Seg.bloqueo); ultimo = $Seg.ultimo; canal = 'SOCKS5 con clave de sesión'; api = 'clave de 256 bits' }
@@ -2514,6 +2727,8 @@ function Atender($ctx) {
             if ($null -ne $cuerpo.quicTcp) { $Ajustes.quicTcp = [bool]$cuerpo.quicTcp }
             if ($null -ne $cuerpo.apagarAnclaje) { $Ajustes.apagarAnclaje = [bool]$cuerpo.apagarAnclaje }
             if ($null -ne $cuerpo.torrentCel) { $Ajustes.torrentCel = [bool]$cuerpo.torrentCel }
+            if ($null -ne $cuerpo.alertaNueva) { $Ajustes.alertaNueva = [bool]$cuerpo.alertaNueva }
+            if ($null -ne $cuerpo.limiteCel) { $Ajustes.limiteCel = Limite-Valido (A-Tabla $cuerpo.limiteCel); $E.limT = [datetime]::MinValue; $E.avisosLimite = @{} }
             if ($null -ne $cuerpo.dns) {
                 if (-not $ServidoresDns.ContainsKey([string]$cuerpo.dns)) { Json $ctx @{ error = 'DNS no permitido' } 400; return }
                 $Ajustes.dns = [string]$cuerpo.dns
@@ -2521,6 +2736,13 @@ function Atender($ctx) {
             Evento 'info' "Ajustes: monitoreo $(if ($Ajustes.monitoreo) { 'activo' } else { 'apagado' }), modo discreto $(if ($Ajustes.discreto) { 'activo' } else { 'apagado' }), DNS $($Ajustes.dns)"
             Reaplicar
             Json $ctx @{ ok = $true }
+        }
+        'POST /api/accion' {
+            try { $r = Accion $cuerpo; Json $ctx $r } catch { Json $ctx @{ error = $_.Exception.Message } 400 }
+        }
+        'GET /api/reglas' {
+            Json $ctx ([ordered]@{ firewall = (Reglas-Firewall); dominios = @($Ajustes.dominiosBloq); tunel = @($Ajustes.bloqueadas); porLimite = @($E.bloqueoLimite.Keys)
+                limitesApp = $Ajustes.limitesApp })
         }
         'POST /api/bloquear' {
             $app = [string]$cuerpo.app
@@ -2573,7 +2795,7 @@ if (-not $abierto) { $E.ultimoError = "No se pudo abrir el puerto ${PuertoUI}: $
 Anotar-Arranque "Puerto $PuertoUI abierto"
 try { Proteger-Carpetas } catch { $Seg.carpeta = 'sin blindar'; Evento 'seguridad' "No se pudo blindar la carpeta: $($_.Exception.Message)" }
 Anotar-Arranque "Carpetas: $($Seg.carpeta)"
-try { $Ajustes = Cargar-Ajustes } catch { Anotar-Arranque "Ajustes dañados, se usan los de fábrica: $($_.Exception.Message)"; $Ajustes = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true } }
+try { $Ajustes = Cargar-Ajustes } catch { Anotar-Arranque "Ajustes dañados, se usan los de fábrica: $($_.Exception.Message)"; $Ajustes = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true; dominiosBloq = @(); limiteCel = @{ dia = 0; mes = 0; corte = 1; accion = 'avisar' }; limitesApp = @{}; alertaNueva = $true } }
 $Ses.api = Aleatorio 32
 $E.marcaUI = Marcas-UI; $E.marcaMotor = Marca-Motor; $E.revArchivos = Get-Date
 # La ventana consulta al motor cada 4 s aunque esté minimizada junto al reloj. Si deja de hacerlo (se cerró o se
@@ -2604,6 +2826,7 @@ try { Asegurar-Dia } catch {
     $Datos.dia = $null; Asegurar-Dia
 }
 Anotar-Arranque "Consumo de hoy listo ($(@($Datos.dia.apps.Keys).Count) apps)"
+try { Cargar-AppsConocidas } catch { Anotar-Arranque "Programas conocidos no se pudieron leer: $($_.Exception.Message)" }
 try { Detener-PC } catch { Anotar-Arranque "No se pudo detener un sing-box anterior: $($_.Exception.Message)" }
 
 Evento 'info' "Servidor listo en $OrigenUI (solo este equipo)"
@@ -2644,6 +2867,7 @@ try {
             try { Paso } catch { $E.ultimoError = "$($_.Exception.Message) | $($_.ScriptStackTrace)"; Error-Fase $_.Exception.Message }
             Atender-Cola
             try { if ($Proc.pc -and -not $Proc.pc.HasExited -and $S.fase -ne 'iniciando') { Medir } } catch { }
+            try { Revisar-Limites } catch { }
             Atender-Cola
             try { Avanzar-Pings } catch { }
             try { Asegurar-Hilos } catch { }

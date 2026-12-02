@@ -151,6 +151,35 @@ Exposición    Quién puede entrar a tu PC: conexiones entrantes, puertos que re
               Revisar ahora.
 Registro      Todo el registro guardado (no solo la sesión actual): eventos de
               conexión, errores, avisos e intentos rechazados, con búsqueda.
+
+ACCIONES
+En Aplicaciones, Conexiones, Servidores y Exposición cada fila tiene el botón
+Acciones:
+  - Programa: bloquearlo con los datos del celular o en todas las redes (regla
+    del cortafuegos de Windows, sigue aunque TetherLibre esté cerrado), ponerle
+    un límite diario de datos del celular, ver sus servidores y conexiones,
+    abrir la ubicación del archivo, revisarlo en VirusTotal (solo se consulta la
+    huella del archivo, no se sube) y cerrarlo.
+  - Servidor o conexión: bloquear el dominio con sus subdominios (mientras
+    TetherLibre está abierto, con cualquier red), bloquear la IP en el
+    cortafuegos, cortar todas las conexiones de un programa, medir el ping y
+    ver la IP en AbuseIPDB o ipinfo, o el dominio en VirusTotal.
+  - Puerto abierto: cerrarlo para conexiones que llegan desde la red (regla del
+    cortafuegos) o abrir el ajuste de Windows que lo controla.
+Los programas de Windows y de TetherLibre no se pueden bloquear ni cerrar.
+Todas las reglas se ven y se quitan en Ajustes > Reglas y bloqueos.
+Exportar guarda la tabla en CSV (se abre en Excel).
+
+AVISOS Y LÍMITES
+  - Límite de datos del celular por día y por ciclo del plan (con el día en que
+    empieza el ciclo): avisa al 80 % y al 100 % y, si se elige, apaga los datos
+    del celular. El Panel muestra cuánto va.
+  - Límite por aplicación con el celular: al pasarse, el programa queda sin
+    datos del celular hasta el día siguiente.
+  - Aviso cuando un programa usa internet por primera vez.
+  - Aviso de posible malware: cada conexión nueva se compara con las listas de
+    malware (además de la revisión completa cada 6 horas). Si un destino
+    aparece, el aviso sale en el panel y junto al reloj.
 Ajustes       Monitoreo de red, modo discreto, DNS cifrado, tema claro u oscuro,
               iniciar con Windows, columnas de las tablas, acceso directo,
               historial y cierre. En todas las tablas: clic en un título para

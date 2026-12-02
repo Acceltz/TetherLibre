@@ -320,6 +320,7 @@
     else { bc.textContent = 'Usar datos del celular'; bc.classList.remove('alto'); }
     $('reloj').textContent = est.fase === 'conectado' ? duracion(est.desde) : '';
     if (vista === 'panel') pintarRedes(est.redes);
+    pintarAlertas();
 
     const pf = $('p-fase'); pf.textContent = nombre; pf.className = 'estado-grande ' + (clase === 'est' ? 'est' : clase);
     $('p-mensaje').textContent = est.fase === 'conectado' && est.desde ? 'Desde las ' + hora(est.desde) + ' · ' + duracion(est.desde)
@@ -354,6 +355,12 @@
     const usbPc = (est.redes || []).some((r) => r.tipo === 'USB' && (r.puerta || []).length);
     const anclaje = c.anclaje || (c.modelo && usbPc ? 'Anclaje USB' : '');
     if (anclaje) filas.push(['Atención', h('span', { class: 'mal-t' }, 'El ' + anclaje + ' del celular está encendido. Apágalo: el operador lo cuenta como compartir datos y TetherLibre no lo necesita.')]);
+    const lm = est.limite;
+    if (lm && (lm.topeDia || lm.topeMes)) {
+      const fila = (txt, v, tope) => { const p = v / tope; return [txt, h('span', { class: p >= 1 ? 'mal-t' : p >= 0.8 ? 'medio-t' : null }, bytes(v * 1048576) + ' de ' + bytes(tope * 1048576) + ' · ' + Math.round(p * 100) + ' %')]; };
+      if (lm.topeDia) filas.push(fila('Límite de hoy', lm.dia, lm.topeDia));
+      if (lm.topeMes) filas.push(fila('Ciclo desde el ' + fechaCorta(lm.desde).slice(0, 5), lm.mes, lm.topeMes));
+    }
     $('p-celular').replaceChildren(...filas.map(([a, b]) => h('div', { class: 'dato' }, h('span', null, a), h('span', null, b))));
     const ca = est.celApps || {};
     $('p-celapps').hidden = !ca.activo;
@@ -514,9 +521,12 @@
         h('td', { class: 'num', 'data-v': a.activas || 0 }, a.activas || ''),
         h('td', { class: 'num', 'data-v': a.d }, bytes(a.d)), h('td', { class: 'num', 'data-v': a.u }, bytes(a.u)), h('td', { class: 'num', 'data-v': total }, bytes(total)),
         h('td', { 'data-v': total }, barra),
-        h('td', { class: 'num' }, bloqueable ? h('button', { class: 'btn mini ' + (a.bloqueada ? '' : 'peligro'), title: 'Solo con los datos del celular', on: { click: () => bloquear(a.app, !a.bloqueada) } }, a.bloqueada ? 'Desbloquear' : 'Bloquear') : null));
+        h('td', { class: 'num', 'data-v': a.cel || 0 }, a.cel ? bytes(a.cel) : '', a.limite ? h('span', { class: 'ruta' + (a.limitada ? ' mal-t' : '') }, (a.limitada ? 'límite alcanzado · ' : 'límite ') + nf1.format(a.limite) + ' MB') : null),
+        h('td', { class: 'num' }, btnAcciones(() => itemsPrograma(a.app, a.ruta, bloqueable ? [
+          { t: a.bloqueada ? 'Permitir con los datos del celular' : 'Bloquear con los datos del celular', fn: () => bloquear(a.app, !a.bloqueada) },
+          { campo: true, t: 'Límite diario con el celular (MB, 0 = sin límite)', valor: a.limite, marca: 'sin límite', paso: '50', fn: (v) => hacer({ accion: 'limite-app', app: a.app, mb: Number(v) || 0 }, Number(v) > 0 ? 'Límite de ' + v + ' MB por día para ' + a.app + ' con el celular.' : 'Límite quitado.') }] : []))));
     });
-    llenar('apps-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, cargaVista ? leyendo(cargaVista) : 'No hay tráfico registrado ' + textoPeriodo(appsPeriodo.valor()) + '.'))]));
+    llenar('apps-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 8 }, cargaVista ? leyendo(cargaVista) : 'No hay tráfico registrado ' + textoPeriodo(appsPeriodo.valor()) + '.'))]));
   }
   async function bloquear(app, si) {
     try { await api('bloquear', { app, bloquear: si }); refrescarVista(true); refrescarEstado(); }
@@ -578,7 +588,7 @@
       h('td', { class: 'mono' }, c.ip + ':' + c.puerto), h('td', null, h('span', { class: 'etq ' + (c.red === 'udp' ? 'est' : '') }, String(c.red).toUpperCase())),
       h('td', { 'data-v': c.proto || '' }, nomProto(c.proto), c.cliente ? h('span', { class: 'ruta' }, c.cliente) : null),
       h('td', { class: 'num', 'data-v': c.d }, bytes(c.d)), h('td', { class: 'num', 'data-v': c.u }, bytes(c.u)), h('td', { class: 'num', 'data-v': c.inicio ? Date.now() - Date.parse(c.inicio) : null }, corto(c.inicio)),
-      h('td', { class: 'num' }, h('button', { class: 'btn mini peligro', title: 'Cortar esta conexión', on: { click: () => cerrar(c.id) } }, 'Cortar'))));
+      h('td', { class: 'num nowrap' }, h('button', { class: 'btn mini peligro', title: 'Cortar esta conexión', on: { click: () => cerrar(c.id) } }, 'Cortar'), ' ', btnAcciones(() => itemsDestino(c.host, c.ip, c.app)))));
     llenar('con-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 9 }, 'No hay conexiones abiertas.'))]));
     $('con-mas').replaceChildren(...(lista.length > conLimite ? [boton('Mostrar ' + Math.min(400, lista.length - conLimite) + ' más (' + (lista.length - conLimite) + ' sin mostrar)', () => { conLimite += 400; pintarCon(); })] : []));
   }
@@ -596,9 +606,182 @@
     const filas = lista.slice(0, srvLimite).map((s) => h('tr', null,
       h('td', null, s.host), h('td', { class: 'mono' }, (s.ips || []).join(', ')), h('td', null, (s.apps || []).join(', ')),
       h('td', { class: 'mono' }, (s.puertos || []).join(', ')), h('td', null, (s.protos || []).map(nomProto).join(', ')), h('td', { class: 'num', 'data-v': s.n || 0 }, s.n || ''),
-      h('td', { class: 'num', 'data-v': s.d }, bytes(s.d)), h('td', { class: 'num', 'data-v': s.u }, bytes(s.u)), h('td', { class: 'num', 'data-v': s.t ? Date.parse(s.t) : null }, fechaCorta(s.t))));
-    llenar('srv-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 9 }, cargaVista ? leyendo(cargaVista) : 'No hay servidores registrados ' + textoPeriodo(srvPeriodo.valor()) + (srvApp ? ' para ' + srvApp : '') + '.'))]));
+      h('td', { class: 'num', 'data-v': s.d }, bytes(s.d)), h('td', { class: 'num', 'data-v': s.u }, bytes(s.u)), h('td', { class: 'num', 'data-v': s.t ? Date.parse(s.t) : null }, fechaCorta(s.t)),
+      h('td', { class: 'num' }, btnAcciones(() => itemsDestino(s.host, (s.ips || [])[0] || (esIp(s.host) ? s.host : ''), '')))));
+    llenar('srv-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 10 }, cargaVista ? leyendo(cargaVista) : 'No hay servidores registrados ' + textoPeriodo(srvPeriodo.valor()) + (srvApp ? ' para ' + srvApp : '') + '.'))]));
     $('srv-mas').replaceChildren(...(lista.length > srvLimite ? [boton('Mostrar ' + Math.min(500, lista.length - srvLimite) + ' más (' + (lista.length - srvLimite) + ' sin mostrar)', () => { srvLimite += 500; pintarSrv(); })] : []));
+  }
+
+  // ---------- Acciones sobre lo que registra TetherLibre ----------
+  let menuAbierto = null;
+  function cerrarMenu() { if (menuAbierto) { menuAbierto.remove(); menuAbierto = null; } }
+  document.addEventListener('click', (e) => { if (menuAbierto && !menuAbierto.contains(e.target)) cerrarMenu(); }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarMenu(); });
+  window.addEventListener('scroll', (e) => { if (menuAbierto && !menuAbierto.contains(e.target)) cerrarMenu(); }, true);
+  function abrirMenu(boton, items) {
+    cerrarMenu();
+    const m = h('div', { class: 'menu', role: 'menu' });
+    items.filter(Boolean).forEach((it) => {
+      if (it.sep) { if (m.lastChild && !m.lastChild.classList.contains('menu-sep')) m.append(h('div', { class: 'menu-sep' })); return; }
+      if (it.campo) {
+        const inp = h('input', { type: 'number', min: '0', step: it.paso || '1', placeholder: it.marca || '' });
+        if (it.valor != null) inp.value = it.valor;
+        const ok = h('button', { class: 'btn mini cta', on: { click: async (e) => { e.stopPropagation(); cerrarMenu(); try { await it.fn(inp.value); } catch (er) { aviso(er.message); } } } }, it.boton || 'Guardar');
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });
+        m.append(h('div', { class: 'menu-campo' }, h('span', null, it.t), h('div', null, inp, ok))); return;
+      }
+      const b = h('button', { class: 'menu-it' + (it.peligro ? ' peligro' : ''), role: 'menuitem' }, it.t);
+      b.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (it.confirmar && !b.dataset.ok) { b.dataset.ok = '1'; b.textContent = it.confirmar; return; }
+        cerrarMenu(); try { await it.fn(); } catch (er) { aviso(er.message); }
+      });
+      m.append(b);
+    });
+    if (m.lastChild && m.lastChild.classList.contains('menu-sep')) m.lastChild.remove();
+    document.body.append(m);
+    const r = boton.getBoundingClientRect(), w = m.offsetWidth, alto = m.offsetHeight;
+    m.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + 'px';
+    m.style.top = (r.bottom + alto + 8 > window.innerHeight ? Math.max(8, r.top - alto - 4) : r.bottom + 4) + 'px';
+    menuAbierto = m;
+    const primero = m.querySelector('button, input'); if (primero) primero.focus();
+  }
+  const btnAcciones = (items) => h('button', { class: 'btn mini', 'aria-haspopup': 'menu', title: 'Acciones', on: { click: (e) => { e.stopPropagation(); abrirMenu(e.currentTarget, items()); } } }, 'Acciones ▾');
+  async function hacer(obj, ok) {
+    const r = await api('accion', obj);
+    if (ok) aviso(typeof ok === 'function' ? ok(r) : ok);
+    refrescarVista(true); refrescarEstado(); if (vista === 'ajustes') cargarReglas();
+    return r;
+  }
+  const abrirWeb = (u) => avisarVentana('abrir:' + u);
+  const esIp = (x) => /^[\d.]+$/.test(String(x || '')) || String(x || '').includes(':');
+  async function virusTotal(app, ruta) {
+    const r = await api('accion', { accion: 'huella', app, ruta });
+    abrirWeb('https://www.virustotal.com/gui/file/' + r.sha256);
+    aviso('Abriendo VirusTotal con la huella SHA-256 de ' + app + ' en tu navegador. Solo se consulta la huella; el archivo no se sube.');
+  }
+  function copiar(t) { navigator.clipboard.writeText(String(t)).then(() => aviso('Copiado: ' + t)).catch(() => aviso('No se pudo copiar.')); }
+  function verServidores(app) { srvApp = app; srvLimite = 500; srvs = []; ir('servidores'); }
+  function verConexiones(app) { conApp = app; conLimite = 400; conVista = 'lista'; document.querySelectorAll('#con-vista button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === 'lista' ? 'true' : 'false')); ir('conexiones'); }
+  const esExe = (a) => /\.exe$/i.test(a || '');
+  // Programas de Windows y de TetherLibre que no se cierran ni se bloquean desde aquí (el motor también lo impide).
+  const PROTEGIDOS = new Set(['system', 'idle', 'registry', 'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'lsaiso', 'svchost', 'explorer', 'dwm', 'fontdrvhost', 'sing-box',
+    'powershell', 'pwsh', 'tetherlibre', 'adb', 'msedgewebview2', 'msmpeng', 'conhost', 'sihost', 'taskhostw', 'ctfmon', 'searchhost', 'startmenuexperiencehost', 'runtimebroker', 'spoolsv']);
+  const protegido = (a) => PROTEGIDOS.has(String(a || '').replace(/\.exe$/i, '').toLowerCase());
+  function itemsPrograma(app, ruta, extra) {
+    return [...(extra || []),
+      esExe(app) && !protegido(app) && { t: 'Bloquear en todas las redes (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + app, fn: () => hacer({ accion: 'bloquear-programa', app, ruta }, app + ' quedó bloqueado en el cortafuegos de Windows con cualquier red, aunque TetherLibre esté cerrado. Se quita en Ajustes › Reglas y bloqueos.') },
+      { sep: true },
+      { t: 'Ver sus servidores', fn: () => verServidores(app) },
+      { t: 'Ver sus conexiones abiertas', fn: () => verConexiones(app) },
+      esExe(app) && { t: 'Abrir la ubicación del archivo', fn: () => hacer({ accion: 'ubicacion', app, ruta }) },
+      esExe(app) && { t: 'Revisar en VirusTotal', fn: () => virusTotal(app, ruta) },
+      { sep: true },
+      esExe(app) && !protegido(app) && { t: 'Cerrar el programa', peligro: true, confirmar: '¿Cerrar ' + app + '? Clic de nuevo', fn: () => hacer({ accion: 'terminar', app }, (r) => app + ' cerrado (' + r.procesos + ' procesos).') }];
+  }
+  function itemsDestino(host, ip, app) {
+    const dominio = host && !esIp(host) && !/^\(/.test(host) ? host : '';
+    return [
+      app && { t: 'Cortar todas las conexiones de ' + app, fn: () => hacer({ accion: 'cortar-app', app }, (r) => r.cortadas + ' conexiones cortadas.') },
+      dominio && { t: 'Bloquear ' + dominio + ' y sus subdominios', peligro: true, fn: () => hacer({ accion: 'bloquear-dominio', dominio }, dominio + ' bloqueado mientras TetherLibre esté abierto. Se quita en Ajustes › Reglas y bloqueos.') },
+      ip && { t: 'Bloquear la IP ' + ip + ' (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + ip, fn: () => hacer({ accion: 'bloquear-ip', ip }, 'Conexiones hacia ' + ip + ' bloqueadas en el cortafuegos de Windows.') },
+      { sep: true },
+      (dominio || ip) && { t: 'Medir ping', fn: () => api('juegos/medir', { host: dominio || ip }).then(() => aviso('Midiendo el ping a ' + (dominio || ip) + ': míralo en Juegos › Otros servidores.')) },
+      ip && { t: 'Ver la IP en AbuseIPDB', fn: () => abrirWeb('https://www.abuseipdb.com/check/' + encodeURIComponent(ip)) },
+      ip && { t: 'Ver quién es el dueño de la IP (ipinfo)', fn: () => abrirWeb('https://ipinfo.io/' + encodeURIComponent(ip)) },
+      dominio && { t: 'Ver el dominio en VirusTotal', fn: () => abrirWeb('https://www.virustotal.com/gui/domain/' + encodeURIComponent(dominio)) },
+      app && { t: 'Ver los servidores de ' + app, fn: () => verServidores(app) },
+      { t: 'Copiar ' + (dominio || ip), fn: () => copiar(dominio || ip) }];
+  }
+  const AJUSTE_PUERTO = { 'TCP|3389': 'ms-settings:remotedesktop', 'TCP|7680': 'ms-settings:delivery-optimization' };
+  function itemsPuerto(a) {
+    const prog = a.programa && !/^PID |^Sistema$/.test(a.programa) ? a.programa + '.exe' : '';
+    return [
+      { t: 'Cerrar el puerto ' + a.proto + ' ' + a.puerto + ' (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para cerrar el puerto', fn: () => hacer({ accion: 'cerrar-puerto', puerto: a.puerto, proto: a.proto }, 'Puerto ' + a.proto + ' ' + a.puerto + ' cerrado para conexiones que llegan desde la red. Se quita en Ajustes › Reglas y bloqueos.') },
+      AJUSTE_PUERTO[a.proto + '|' + a.puerto] && { t: 'Abrir el ajuste de Windows', fn: () => abrirWeb(AJUSTE_PUERTO[a.proto + '|' + a.puerto]) },
+      prog && { sep: true },
+      prog && { t: 'Abrir la ubicación de ' + prog, fn: () => hacer({ accion: 'ubicacion', app: prog }) },
+      prog && { t: 'Revisar ' + prog + ' en VirusTotal', fn: () => virusTotal(prog, '') },
+      prog && !protegido(prog) && { t: 'Cerrar ' + prog, peligro: true, confirmar: '¿Cerrar ' + prog + '? Clic de nuevo', fn: () => hacer({ accion: 'terminar', app: prog }, (r) => prog + ' cerrado (' + r.procesos + ' procesos).') }];
+  }
+
+  // ---------- Exportar a CSV (se abre en Excel) ----------
+  function descargarCsv(nombre, cab, filas) {
+    const esc = (v) => { v = v == null ? '' : String(v).replace(/\s+/g, ' ').trim(); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const txt = '﻿' + [cab, ...filas].map((f) => f.map(esc).join(';')).join('\r\n');
+    const a = h('a', { href: URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })), download: nombre + ' ' + new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '-') + '.csv' });
+    document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  const mbx = (n) => (Number(n || 0) / 1048576).toFixed(3).replace('.', ',');
+  $('apps-exportar').addEventListener('click', () => descargarCsv('TetherLibre aplicaciones', ['Aplicación', 'Ruta', 'Descarga (MB)', 'Subida (MB)', 'Total (MB)', 'Celular hoy (MB)', 'Conexiones activas', 'Bloqueada con el celular'],
+    apps.map((a) => [a.app, a.ruta, mbx(a.d), mbx(a.u), mbx(a.d + a.u), mbx(a.cel), a.activas || 0, a.bloqueada ? 'sí' : 'no'])));
+  $('con-exportar').addEventListener('click', () => descargarCsv('TetherLibre conexiones', ['Aplicación', 'Servidor', 'IP', 'Puerto', 'Red', 'Protocolo', 'Descarga (MB)', 'Subida (MB)', 'Inicio'],
+    cons.filter((c) => !conApp || c.app === conApp).map((c) => [c.app, c.host, c.ip, c.puerto, c.red, nomProto(c.proto), mbx(c.d), mbx(c.u), c.inicio])));
+  $('srv-exportar').addEventListener('click', () => descargarCsv('TetherLibre servidores', ['Servidor', 'IP', 'Aplicaciones', 'Puertos', 'Protocolo', 'Conexiones', 'Descarga (MB)', 'Subida (MB)', 'Último uso'],
+    srvs.map((s) => [s.host, (s.ips || []).join(' '), (s.apps || []).join(' '), (s.puertos || []).join(' '), (s.protos || []).map(nomProto).join(' '), s.n || 0, mbx(s.d), mbx(s.u), s.t])));
+  $('reg-exportar').addEventListener('click', async () => {
+    try {
+      let todo = [], desde = 0, total = 1;
+      while (desde < total && desde < 40000) { const r = await api(rutaReg(desde)); todo = todo.concat(r.lista || []); total = r.total || 0; desde += 500; if (!(r.lista || []).length) break; }
+      descargarCsv('TetherLibre registro', ['Fecha', 'Tipo', 'Mensaje'], todo.map((e) => [String(e.t).replace('T', ' '), e.tipo, e.msg]));
+    } catch (e) { aviso('No se pudo exportar el registro: ' + e.message); }
+  });
+
+  // ---------- Avisos (programa nuevo, límites, seguridad) ----------
+  let ultAlerta = Number(sessionStorage.getItem('tl-alerta') || -1);
+  function pintarAlertas() {
+    const l = est.alertas || [], max = l.reduce((m, a) => Math.max(m, a.id), 0);
+    if (ultAlerta < 0 || max < ultAlerta) { ultAlerta = max; sessionStorage.setItem('tl-alerta', String(max)); return; }
+    const nuevas = l.filter((a) => a.id > ultAlerta);
+    if (!nuevas.length) return;
+    aviso(nuevas[nuevas.length - 1].msg);
+    nuevas.forEach((a) => avisarVentana('notificar:' + a.msg));
+    ultAlerta = max; sessionStorage.setItem('tl-alerta', String(max));
+  }
+
+  // ---------- Reglas, límites y avisos en Ajustes ----------
+  async function cargarReglas() {
+    try {
+      const [r, a] = await Promise.all([api('reglas'), api('apps?rango=hoy')]);
+      const usoHoy = new Map((a.lista || []).map((x) => [x.app, x.cel || 0]));
+      const filas = [
+        ...(r.firewall || []).map((x) => h('tr', null, h('td', null, x.nombre.replace(/^TetherLibre · /, '')), h('td', null, 'Cortafuegos de Windows (' + x.direccion + ')'), h('td', null, 'Siempre, con cualquier red' + (x.activa ? '' : ' · desactivada')),
+          h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => hacer({ accion: 'quitar-regla', id: x.id }, 'Regla quitada.') } }, 'Quitar')))),
+        ...(r.dominios || []).map((d) => h('tr', null, h('td', { class: 'mono' }, d), h('td', null, 'Dominio y subdominios'), h('td', null, 'Mientras TetherLibre está abierto, con cualquier red'),
+          h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => hacer({ accion: 'desbloquear-dominio', dominio: d }, d + ' desbloqueado.') } }, 'Quitar')))),
+        ...(r.tunel || []).map((p) => h('tr', null, h('td', null, p), h('td', null, 'Programa'), h('td', null, 'Solo con los datos del celular'),
+          h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => bloquear(p, false).then(cargarReglas) } }, 'Quitar')))),
+        ...(r.porLimite || []).map((p) => h('tr', null, h('td', null, p), h('td', null, 'Programa (pasó su límite)'), h('td', null, 'Con los datos del celular, hasta mañana'), h('td'))),
+      ];
+      llenar('aj-reglas', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'Sin reglas. Se crean desde Aplicaciones, Conexiones, Servidores y Exposición con el botón Acciones.'))]));
+      const lim = Object.entries(r.limitesApp || {});
+      llenar('aj-limapps', ...(lim.length ? lim.map(([app, mb]) => h('tr', null, h('td', null, app), h('td', { class: 'num' }, nf1.format(mb)), h('td', { class: 'num' }, bytes(usoHoy.get(app) || 0)),
+        h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => hacer({ accion: 'limite-app', app, mb: 0 }, 'Límite quitado.') } }, 'Quitar'))))
+        : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'Ningún límite por aplicación.'))]));
+    } catch (e) { aviso('No se pudieron leer las reglas: ' + e.message); }
+  }
+  $('reg-recargar').addEventListener('click', cargarReglas);
+  $('dom-agregar').addEventListener('click', async () => {
+    const d = $('dom-nuevo').value.trim(); if (!d) return;
+    try { await hacer({ accion: 'bloquear-dominio', dominio: d }, d + ' bloqueado con sus subdominios.'); $('dom-nuevo').value = ''; } catch (e) { aviso(e.message); }
+  });
+  $('dom-nuevo').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('dom-agregar').click(); });
+  $('aj-nueva').addEventListener('click', async () => {
+    try { await api('ajustes', { alertaNueva: est.ajustes.alertaNueva === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('lim-guardar').addEventListener('click', async () => {
+    const gb = (id) => Math.max(0, Number($(id).value) || 0) * 1024;
+    try {
+      await api('ajustes', { limiteCel: { dia: gb('lim-dia'), mes: gb('lim-mes'), corte: Math.min(28, Math.max(1, Number($('lim-corte').value) || 1)), accion: $('lim-accion').value } });
+      $('lim-estado').textContent = 'Guardado.'; setTimeout(() => { $('lim-estado').textContent = ''; }, 3000); refrescarEstado();
+    } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  function pintarLimites() {
+    const l = est.ajustes.limiteCel || {}, act = document.activeElement;
+    const poner = (id, v) => { if (act !== $(id)) $(id).value = v; };
+    poner('lim-dia', l.dia ? +(l.dia / 1024).toFixed(2) : ''); poner('lim-mes', l.mes ? +(l.mes / 1024).toFixed(2) : '');
+    poner('lim-corte', l.corte || 1); if (act !== $('lim-accion')) $('lim-accion').value = l.accion || 'avisar';
+    $('aj-nueva').setAttribute('aria-checked', est.ajustes.alertaNueva !== false ? 'true' : 'false');
   }
 
   // ---------- Análisis (lo útil de Wireshark) ----------
@@ -1075,8 +1258,9 @@
     llenar('x-entrantes', ...(ent.length ? ent : [h('tr', null, h('td', { class: 'vacio', colSpan: 3 }, 'Ningún equipo está conectado a tu PC.'))]));
     const ab = (x.abiertos || []).map((a) => h('tr', null, h('td', null, h('span', { class: 'etq ' + (a.proto === 'UDP' ? 'est' : '') }, a.proto)),
       h('td', { class: 'num' }, a.puerto), h('td', { class: 'mono' }, a.dir), h('td', null, a.programa), h('td', null, a.que || h('span', { class: 'tenue' }, 'sin descripción')),
-      h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[a.nivel] }, etqNivel(a.nivel)), h('td', null, a.consejo || (a.nivel === 'revisar' ? 'Escucha en todas las redes: si no reconoces el programa, ciérralo o desinstálalo.' : ''))));
-    llenar('x-abiertos', ...(ab.length ? ab : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, 'No hay puertos abiertos a la red.'))]));
+      h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[a.nivel] }, etqNivel(a.nivel)), h('td', null, a.consejo || (a.nivel === 'revisar' ? 'Escucha en todas las redes: si no reconoces el programa, ciérralo o desinstálalo.' : '')),
+      h('td', { class: 'num' }, btnAcciones(() => itemsPuerto(a)))));
+    llenar('x-abiertos', ...(ab.length ? ab : [h('tr', null, h('td', { class: 'vacio', colSpan: 8 }, 'No hay puertos abiertos a la red.'))]));
     const sal = x.salida || [];
     $('x-salida-nota').textContent = (x.salidaTotal || 0) + ' sockets UDP en los puertos que Windows reparte para salir (' + (x.rango || '') + '). Cada consulta DNS, llamada, juego o conexión QUIC abre uno y se cierra al terminar; no aceptan conexiones nuevas desde internet. Con el monitoreo encendido, sing-box (el túnel de TetherLibre) es quien los abre en nombre de los demás programas, por eso aparece con muchos.';
     $('x-salida').replaceChildren(...sal.map((o) => h('div', { class: 'dato' }, h('span', null, o.programa), h('span', { class: 'num' }, String(o.n)))));
@@ -1093,13 +1277,16 @@
     $('x-rev-resumen').className = /riesgo/.test(r.resumen) ? 'mal-t' : /revisar/.test(r.resumen) ? 'medio-t' : 'ok-t';
     $('x-rev-listas').replaceChildren(...(r.listas || []).map((l) => h('div', { class: 'dato' }, h('span', null, l.nombre),
       h('span', { class: l.entradas ? 'num' : 'mal-t' }, l.entradas ? l.entradas + ' entradas · ' + l.actualizada : 'no disponible' + (l.error ? ': ' + l.error : '')))));
-    const de = [...(r.destinos || []).map((x) => h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, ''), h('td', null, 'Aparece en ' + x.lista), h('td', null, etqNivel(x.nivel)))),
-      ...(r.senales || []).map((x) => h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, x.app), h('td', null, x.motivo), h('td', null, etqNivel(x.nivel))))];
-    llenar('x-rev-destinos', ...(de.length ? de : [h('tr', null, h('td', { class: 'vacio', colSpan: 4 }, 'Ningún destino aparece en las listas de malware ni hay señales de minería o Tor.'))]));
+    const de = [...(r.destinos || []).map((x) => h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, ''), h('td', null, 'Aparece en ' + x.lista), h('td', null, etqNivel(x.nivel)),
+        h('td', { class: 'num' }, btnAcciones(() => itemsDestino(esIp(x.destino) ? '' : x.destino, esIp(x.destino) ? x.destino : '', ''))))),
+      ...(r.senales || []).map((x) => { const m = /^(.*) \((.+):(\d+)\)$/.exec(x.destino) || []; return h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, x.app), h('td', null, x.motivo), h('td', null, etqNivel(x.nivel)),
+        h('td', { class: 'num' }, btnAcciones(() => itemsDestino(m[1] || '', m[2] || '', x.app)))); })];
+    llenar('x-rev-destinos', ...(de.length ? de : [h('tr', null, h('td', { class: 'vacio', colSpan: 5 }, 'Ningún destino aparece en las listas de malware ni hay señales de minería o Tor.'))]));
     const todos = $('x-rev-todos').checked, pr = (r.programas || []).filter((p) => todos || p.nivel !== 'normal');
     llenar('x-rev-programas', ...(pr.length ? pr.map((p) => h('tr', null, h('td', null, p.app), h('td', { class: 'mono' }, p.ruta), h('td', null, p.firma === 'Valid' ? 'válida' : p.firma === 'NotSigned' ? 'sin firma' : p.firma),
-      h('td', null, p.editor), h('td', { class: 'num', 'data-v': p.mb }, nf1.format(p.mb) + ' MB'), h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[p.nivel] }, etqNivel(p.nivel), (p.motivos || []).length ? h('span', { class: 'ruta' }, p.motivos.join(' · ')) : null)))
-      : [h('tr', null, h('td', { class: 'vacio', colSpan: 6 }, (r.programas || []).length ? 'Todos los programas están firmados y en carpetas normales. Marca «Mostrar todos» para verlos.' : 'Sin programas registrados.'))]));
+      h('td', null, p.editor), h('td', { class: 'num', 'data-v': p.mb }, nf1.format(p.mb) + ' MB'), h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[p.nivel] }, etqNivel(p.nivel), (p.motivos || []).length ? h('span', { class: 'ruta' }, p.motivos.join(' · ')) : null),
+      h('td', { class: 'num' }, btnAcciones(() => itemsPrograma(p.app, p.ruta)))))
+      : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, (r.programas || []).length ? 'Todos los programas están firmados y en carpetas normales. Marca «Mostrar todos» para verlos.' : 'Sin programas registrados.'))]));
   }
 
   // ---------- Registro ----------
@@ -1136,6 +1323,7 @@
     if (!est) return;
     const sw = $('aj-discreto'); sw.setAttribute('aria-checked', est.ajustes.discreto ? 'true' : 'false');
     $('aj-quic').setAttribute('aria-checked', est.ajustes.quicTcp !== false ? 'true' : 'false');
+    pintarLimites();
     $('aj-anclaje').setAttribute('aria-checked', est.ajustes.apagarAnclaje !== false ? 'true' : 'false');
     $('aj-torrent').setAttribute('aria-checked', est.ajustes.torrentCel !== false ? 'true' : 'false');
     $('aj-monitoreo').setAttribute('aria-checked', est.ajustes.monitoreo ? 'true' : 'false');
@@ -1226,6 +1414,7 @@
       else if (vista === 'juegos') { juegos = await api('juegos'); pintarJuegos(); }
       else if (vista === 'exposicion') { const [x, sg] = await Promise.all([api('expuesto'), api('seguridad')]); pintarExp(x); pintarRev(sg); }
       else if (vista === 'registro') await cargarReg(false);
+      else if (vista === 'ajustes') await cargarReglas();
       if (avisoVista) { avisoVista = false; aviso(''); }
     } catch (e) {
       // Si una sección no carga, se dice en vez de dejarla vacía (la caída general la avisa refrescarEstado).

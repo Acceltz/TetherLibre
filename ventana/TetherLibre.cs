@@ -1,4 +1,4 @@
-// TetherLibre · aplicación de escritorio (WinForms + WebView2). Sin consola.
+﻿// TetherLibre · aplicación de escritorio (WinForms + WebView2). Sin consola.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -236,6 +236,7 @@ namespace TetherLibre
         {
             if (saliendo) return;
             saliendo = true;
+            Programa.Anotar("Cerrada por el usuario");
             latido.Stop();
             if (ses != null) { try { Pedir("POST", "/api/salir", 2500); } catch { } }
             bandeja.Visible = false;
@@ -403,7 +404,32 @@ namespace TetherLibre
             else if (dePanel && m == "cerrar-app") { saliendo = true; latido.Stop(); bandeja.Visible = false; Close(); }
             else if (dePanel && m == "acceso-directo") CrearAccesoDirecto();
             else if (dePanel && m == "reabrir") Reabrir();
+            else if (dePanel && m.StartsWith("abrir:")) AbrirEnlace(m.Substring(6));
+            else if (dePanel && m.StartsWith("notificar:"))
+            {
+                // Aviso junto al reloj (límite de datos, programa nuevo, revisión de seguridad).
+                string t = m.Substring(10).Trim();
+                if (t.Length > 0) { if (t.Length > 240) t = t.Substring(0, 240); try { bandeja.ShowBalloonTip(6000, "TetherLibre", t, ToolTipIcon.Warning); } catch { } }
+            }
             else if (deAviso && m == "reintentar") { Iniciar().ContinueWith(t => { }); }
+        }
+
+        // Solo se abren páginas de consulta conocidas (en el navegador del usuario, sin permisos de administrador) y algunos
+        // ajustes de Windows; cualquier otra dirección se ignora.
+        static readonly string[] SitiosPermitidos = { "www.virustotal.com", "www.abuseipdb.com", "who.is", "ipinfo.io" };
+        static readonly string[] AjustesPermitidos = { "ms-settings:remotedesktop", "ms-settings:delivery-optimization", "ms-settings:network-status", "ms-settings:windowsdefender" };
+        void AbrirEnlace(string url)
+        {
+            try
+            {
+                bool ok = Array.IndexOf(AjustesPermitidos, url) >= 0;
+                Uri u;
+                if (!ok && Uri.TryCreate(url, UriKind.Absolute, out u) && u.Scheme == Uri.UriSchemeHttps && Array.IndexOf(SitiosPermitidos, u.Host) >= 0 && url.Length < 400) ok = true;
+                if (!ok) { Programa.Anotar("Enlace no permitido: " + (url.Length > 80 ? url.Substring(0, 80) : url)); return; }
+                var psi = new ProcessStartInfo(url); psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            catch (Exception ex) { Programa.Anotar("No se pudo abrir el enlace: " + ex.Message); }
         }
 
         void CrearAccesoDirecto()

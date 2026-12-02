@@ -1,4 +1,4 @@
-TetherLibre · cómo rearmar (2026-12-02, motor 9h, ventana 2026.12.02.1)
+TetherLibre · cómo rearmar (2026-12-02, motor 9i, ventana 2026.12.02.1)
 
 Ventana (C#): mcs (Mono) contra 4.8-api y las DLL de WebView2 (paquete NuGet Microsoft.Web.WebView2, lib/net462):
   mcs -nostdlib -target:winexe -platform:x64 -optimize+ -out:TetherLibre.exe -win32icon:TetherLibre.ico \
