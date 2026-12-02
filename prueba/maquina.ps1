@@ -16,6 +16,7 @@ function Red-Actual { 'RedPrueba · Wi-Fi' }
 function Detener-Celular { }
 function Adb { @{ codigo = 0; texto = 'igual' } }
 function Get-FileHash { [pscustomobject]@{ Hash = 'IGUAL' } }
+function Huella-Cache { 'igual' }
 function Abrir-Canal { $Proc.cel = [pscustomobject]@{ HasExited = $false }; Fase 'canal' 'Abriendo el canal USB' }
 function Probar-Canal { $true }
 function Clash($m, $r) { '{}' }

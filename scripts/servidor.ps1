@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.1'
-$RevServidor = '9d'
+$RevServidor = '9e'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -66,14 +66,23 @@ $ArchResumen = Join-Path $DirConsumo 'resumen.json'
 $Resumen = @{}
 $Historial = [hashtable]::Synchronized(@{ listo = [hashtable]::Synchronized(@{}); resumenNuevo = [hashtable]::Synchronized(@{})
     orden = (New-Object Collections.ArrayList); cola = (New-Object Collections.ArrayList); hilo = $null; actual = $null
-    fechas = @(); fechasT = [datetime]::MinValue; combinado = @{} })
+    fechas = @(); fechasT = [datetime]::MinValue; combinado = @{}; ilegibles = [hashtable]::Synchronized(@{}) })
 $Seg  = @{ rechazos = 0; fallos = (New-Object Collections.ArrayList); avisos = (New-Object Collections.ArrayList); bloqueo = [datetime]::MinValue; carpeta = 'sin revisar'; integridad = 'sin revisar'; ultimo = '' }
 $Eventos = New-Object Collections.ArrayList
+$CacheHuellas = @{}
 
 # ======================= Utilidades =======================
 function Escribir-Texto([string]$ruta, [string]$texto) {
+    # Se escribe en un archivo temporal y se reemplaza de una vez: si el equipo se apaga a mitad, el archivo anterior queda entero.
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ruta))
-    [IO.File]::WriteAllText($ruta, $texto, $Utf8)
+    $tmp = "$ruta.tmp"
+    [IO.File]::WriteAllText($tmp, $texto, $Utf8)
+    try {
+        if ([IO.File]::Exists($ruta)) { [IO.File]::Replace($tmp, $ruta, $null) } else { [IO.File]::Move($tmp, $ruta) }
+    } catch {
+        [IO.File]::WriteAllText($ruta, $texto, $Utf8)
+        try { [IO.File]::Delete($tmp) } catch { }
+    }
 }
 
 function Leer-Json([string]$ruta) {
@@ -109,6 +118,18 @@ function Iguales([string]$a, [string]$b) {
 }
 
 function Sha256([string]$ruta) { return (Get-FileHash -Path $ruta -Algorithm SHA256).Hash.ToLower() }
+# Huellas ya calculadas en esta sesión: un archivo de 80 MB no se vuelve a leer completo si no cambió su tamaño ni su fecha.
+# Solo se usa con la carpeta blindada (únicamente un administrador podría cambiar el archivo y su fecha).
+function Huella-Cache([string]$ruta, [string]$alg) {
+    $i = New-Object IO.FileInfo $ruta
+    if (-not $i.Exists) { return '' }
+    $k = "$alg|$($i.FullName)"; $m = "$($i.Length)|$($i.LastWriteTimeUtc.Ticks)"
+    $c = $CacheHuellas[$k]
+    if ($c -and $c.m -eq $m -and $Seg.carpeta -eq 'blindada') { return $c.h }
+    $h = (Get-FileHash -LiteralPath $ruta -Algorithm $alg).Hash.ToLower()
+    $CacheHuellas[$k] = @{ m = $m; h = $h }
+    return $h
+}
 
 function Evento([string]$tipo, [string]$msg) {
     $e = [ordered]@{ t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); tipo = $tipo; msg = $msg }
@@ -298,7 +319,7 @@ function Verificar-Paquete([string]$clave) {
     foreach ($f in $archivos) {
         if (-not (Test-Path $f)) { return $false }
         $rel = $f.Substring($DirBin.Length + 1).Replace('/', '\')
-        if (-not $lista.ContainsKey($rel) -or -not (Iguales (Sha256 $f) $lista[$rel])) {
+        if (-not $lista.ContainsKey($rel) -or -not (Iguales (Huella-Cache $f 'SHA256') $lista[$rel])) {
             Evento 'seguridad' "El archivo $rel no coincide con su huella original: no se ejecuta."
             $Seg.integridad = "alterado: $rel"
             return $false
@@ -813,7 +834,7 @@ $LectorDias = {
         if (-not [IO.File]::Exists($ruta)) { continue }
         $d = $null
         try { $d = A-Tabla ([IO.File]::ReadAllText($ruta, (New-Object Text.UTF8Encoding $false)) | ConvertFrom-Json) } catch { }
-        if ($d -isnot [hashtable]) { continue }
+        if ($d -isnot [hashtable]) { $Hist.ilegibles[$f] = $true; continue }
         Normalizar-Dia $d
         $Hist.resumenNuevo[$f] = Resumir-Dia $d
         if ($sumar) { Agregar-Dia $acum $d }
@@ -918,7 +939,7 @@ function Lista-Hosts([string]$rango = 'hoy') {
 function Lista-Historial {
     # Un renglón por día guardado (y hoy en vivo), del más reciente al más antiguo.
     $hoy = (Get-Date).ToString('yyyy-MM-dd'); $hay = @(Fechas-Guardadas)
-    $falta = [string[]]@($hay | Where-Object { $_ -ne $hoy -and -not $Resumen.ContainsKey($_) })
+    $falta = [string[]]@($hay | Where-Object { $_ -ne $hoy -and -not $Resumen.ContainsKey($_) -and -not $Historial.ilegibles.ContainsKey($_) })
     if ($falta.Count) { Pedir-Lectura 'resumen' $false $falta }
     Asegurar-Dia
     $todos = @{}; foreach ($f in $hay) { if ($Resumen.ContainsKey($f)) { $todos[$f] = $Resumen[$f] } }
@@ -1395,14 +1416,16 @@ function Iniciar-Hilo($script, [object[]]$argumentos) {
     return @{ ps = $ps; asinc = $ps.BeginInvoke() }
 }
 
+function Liberar-Hilo($h) { if ($h) { try { $h.ps.Dispose() } catch { } } }
 function Asegurar-Hilos {
-    if (-not $Hilos.protos -or $Hilos.protos.asinc.IsCompleted) { $Hilos.protos = Iniciar-Hilo $LectorProtos @($Protos, $Hilos, $PuertoApi, $Ses.api) }
-    if (-not $Hilos.redes -or $Hilos.redes.asinc.IsCompleted) { $Hilos.redes = Iniciar-Hilo $LectorRedes @($Redes, $Hilos) }
+    if (-not $Hilos.protos -or $Hilos.protos.asinc.IsCompleted) { Liberar-Hilo $Hilos.protos; $Hilos.protos = Iniciar-Hilo $LectorProtos @($Protos, $Hilos, $PuertoApi, $Ses.api) }
+    if (-not $Hilos.redes -or $Hilos.redes.asinc.IsCompleted) { Liberar-Hilo $Hilos.redes; $Hilos.redes = Iniciar-Hilo $LectorRedes @($Redes, $Hilos) }
     Revisar-Captura
     Revisar-Confirmacion
     Revisar-Historial
     if ($Ajustes.dnsLog -and (-not $Hilos.dns -or $Hilos.dns.asinc.IsCompleted)) {
         $Hilos.dnsActivo = $true
+        Liberar-Hilo $Hilos.dns
         $Hilos.dns = Iniciar-Hilo $LectorDns @($Dns, $Hilos, $LogDns)
     }
 }
@@ -1674,7 +1697,7 @@ function Paso {
         'motor' {
             if (-not (Asegurar-Paquete $S.arq)) { return }
             $bin = Join-Path $DirBin "android-$($S.arq)\sing-box"
-            $md5 = (Get-FileHash $bin -Algorithm MD5).Hash.ToLower()
+            $md5 = Huella-Cache $bin 'MD5'
             $r = Adb @('shell', "md5sum $DirCel/$ExeCel 2>/dev/null")
             if ((($r.texto.Trim()) -split '\s+')[0] -ne $md5) {
                 [void](Adb @('shell', "mkdir -p $DirCel; chmod 700 $DirCel"))
@@ -1884,7 +1907,7 @@ function Pendientes {
     foreach ($rel in $Actualizables) {
         $n = Join-Path $DirActualizacion $rel
         if (-not (Test-Path -LiteralPath $n)) { continue }
-        if ((Huella-Archivo $n) -ne (Huella-Archivo (Join-Path $Raiz $rel))) { [void]$l.Add([ordered]@{ archivo = $rel; bytes = (Get-Item -LiteralPath $n).Length; t = (Get-Item -LiteralPath $n).LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss') }) }
+        if ((Huella-Cache $n 'MD5') -ne (Huella-Cache (Join-Path $Raiz $rel) 'MD5')) { [void]$l.Add([ordered]@{ archivo = $rel; bytes = (Get-Item -LiteralPath $n).Length; t = (Get-Item -LiteralPath $n).LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss') }) }
     }
     return $l.ToArray()
 }
@@ -2084,7 +2107,7 @@ function Atender($ctx) {
         'GET /api/registro'   { $l = @($Eventos.ToArray()); [array]::Reverse($l); Json $ctx $l }
         'POST /api/conectar'  { $S.quiere = $true; if ($S.fase -eq 'error') { $S.reintento = Get-Date }; Json $ctx @{ ok = $true } }
         'POST /api/desconectar' { $S.quiere = $false; Json $ctx @{ ok = $true } }
-        'POST /api/salir'     { $S.quiere = $false; $E.salir = $true; Json $ctx @{ ok = $true } }
+        'POST /api/salir'     { Evento 'info' 'TetherLibre se cerró desde la ventana'; $S.quiere = $false; $E.salir = $true; Json $ctx @{ ok = $true } }
         'POST /api/reiniciar' { $E.relanzar = $true; $E.salir = $true; Guardar-Reinicio; Json $ctx @{ ok = $true } }
         'POST /api/reabrir'   { $E.reabrir = $false; Guardar-Reinicio; Json $ctx @{ ok = $true } }
         'POST /api/actualizar' { $e = Pedir-Actualizacion; if ($e) { Json $ctx @{ error = $e } 400 } else { Json $ctx @{ ok = $true } } }
@@ -2126,7 +2149,7 @@ function Atender($ctx) {
                 [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
             }
             $Datos.dia = $null; $Datos.sesion = @{}; $Resumen.Clear(); $Historial.listo.Clear(); $Historial.orden.Clear(); $Historial.cola.Clear()
-            $Historial.combinado = @{}; $Historial.fechasT = [datetime]::MinValue; Asegurar-Dia
+            $Historial.combinado = @{}; $Historial.ilegibles.Clear(); $Historial.fechasT = [datetime]::MinValue; Asegurar-Dia
             Evento 'info' 'Historial de consumo enviado a la papelera'
             Json $ctx @{ ok = $true }
         }
@@ -2187,6 +2210,18 @@ Evento 'info' "Servidor listo en $OrigenUI (solo este equipo)"
 Anotar-Arranque "Motor listo"
 
 $tarea = $oyente.GetContextAsync()
+function Atender-Cola {
+    # Entre un paso lento y otro se responden las consultas que ya llegaron, para que la ventana no crea que el motor se colgó.
+    $n = 0
+    while ($script:tarea.IsCompleted -and $n -lt 20) {
+        $n++; $ctx = $script:tarea.Result
+        $script:tarea = $oyente.GetContextAsync()
+        try { Atender $ctx } catch {
+            if (-not ($_.Exception.InnerException -is [Net.HttpListenerException])) { $E.ultimoError = "$($ctx.Request.Url.AbsolutePath): $($_.Exception.Message) | $($_.ScriptStackTrace)" }
+            try { Json $ctx @{ error = "interno: $($_.Exception.Message)" } 500 } catch { }
+        }
+    }
+}
 $proximo = [DateTime]::UtcNow
 $ultimoGiro = [DateTime]::UtcNow
 try {
@@ -2207,10 +2242,14 @@ try {
         if ([DateTime]::UtcNow -ge $proximo) {
             $inicioGiro = [DateTime]::UtcNow
             try { Paso } catch { $E.ultimoError = "$($_.Exception.Message) | $($_.ScriptStackTrace)"; Error-Fase $_.Exception.Message }
+            Atender-Cola
             try { if ($Proc.pc -and -not $Proc.pc.HasExited -and $S.fase -ne 'iniciando') { Medir } } catch { }
+            Atender-Cola
             try { Avanzar-Pings } catch { }
             try { Asegurar-Hilos } catch { }
+            Atender-Cola
             try { Revisar-Archivos } catch { }
+            Atender-Cola
             if (([DateTime]::UtcNow - $inicioGiro).TotalSeconds -gt 2) { $E.ultimoContacto = [DateTime]::UtcNow }
             if (([DateTime]::UtcNow - $E.ultimoContacto).TotalSeconds -gt 20) { Evento 'info' 'La ventana de TetherLibre ya no está abierta: se apaga el motor'; $S.quiere = $false; $E.salir = $true }
             $proximo = [DateTime]::UtcNow.AddSeconds(1)
