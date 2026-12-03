@@ -45,7 +45,7 @@ Ver 'se carga por el manifiesto con dos tareas, estado, diagnóstico, ajustes y 
 # 3) Estado y diagnóstico
 $Ajustes = Cargar-Ajustes; Asegurar-Dia
 $e0 = Partes-Modulos 'estado'; $d0 = Partes-Modulos 'diagnostico'
-Ver 'el estado trae «prioridad» y «dosRedes»' ($e0.Contains('prioridad') -and $e0.Contains('dosRedes') -and $e0.prioridad.encendida -eq [bool]$Ajustes.prioridad -and $e0.dosRedes.encendida -eq [bool]$Ajustes.dosRedes) (ConvertTo-Json -Compress -Depth 3 $e0)
+Ver 'el estado trae «prioridad» y «dosRedes»' (@($e0.Keys) -ccontains 'prioridad' -and @($e0.Keys) -ccontains 'dosRedes' -and @($d0.Keys) -ccontains 'prioridad' -and @($d0.Keys) -ccontains 'dosRedes' -and $e0.prioridad.encendida -eq [bool]$Ajustes.prioridad -and $e0.dosRedes.encendida -eq [bool]$Ajustes.dosRedes) (ConvertTo-Json -Compress -Depth 3 $e0)
 Ver 'el diagnóstico también' ($d0.Contains('prioridad') -and $d0.Contains('dosRedes') -and $d0.prioridad.encendida -eq [bool]$Ajustes.prioridad -and $d0.dosRedes.encendida -eq [bool]$Ajustes.dosRedes) ''
 $hilos = @($modAst.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Iniciar-Hilo' }, $true))
 Ver 'sus dos hilos se lanzan con funciones del propio módulo' ($hilos.Count -eq 2 -and @($hilos | Where-Object { $_.CommandElements[1].Extent.Text -match '^\$\{function:([\w-]+)\}$' -and $delMod -contains $Matches[1] }).Count -eq 2) (($hilos | ForEach-Object { $_.CommandElements[1].Extent.Text }) -join ',')

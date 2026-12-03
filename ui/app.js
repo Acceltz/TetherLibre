@@ -504,8 +504,10 @@
       if (lm.topeMes) filas.push(fila('Ciclo desde el ' + fechaCorta(lm.desde).slice(0, 5), lm.mes, lm.topeMes));
     }
     $('p-celular').replaceChildren(...filas.map(([a, b]) => h('div', { class: 'dato' }, h('span', null, a), h('span', null, b))));
-    const ca = est.celApps || {};
-    $('p-celapps').hidden = !ca.activo;
+    // Sin el módulo celular el estado no trae «celApps»: con los datos del celular encendidos se dice en su lugar.
+    const ca = est.celApps || {}, caMod = 'celApps' in est;
+    $('p-celapps').hidden = caMod ? !ca.activo : !est.quiere;
+    if (!caMod) { $('p-celapps-t').textContent = ''; $('p-celapps-lista').replaceChildren(h('div', { class: 'mal-t' }, 'No disponible: la sección de consumo del celular por aplicación no se cargó; vuelve a instalar la actualización.')); }
     if (ca.activo) {
       $('p-celapps-t').textContent = ca.error ? ca.error : ca.t ? 'actualizado ' + ca.t : 'leyendo…';
       const l = ca.lista || [];

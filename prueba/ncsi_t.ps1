@@ -1,5 +1,5 @@
 $src = Get-Content /home/claude/kit/TetherLibre/scripts/servidor.ps1 -Raw
-$i = $src.IndexOf('$RespuestaNcsi = {'); $j = $src.IndexOf('# Consumo del celular por aplicación')
+$i = $src.IndexOf('$RespuestaNcsi = {'); $j = $src.IndexOf('# El consumo del celular por aplicación')
 Invoke-Expression $src.Substring($i, $j - $i)
 $Hilos = [hashtable]::Synchronized(@{ parar = $false })
 $oy = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $oy.Start(); $port = $oy.LocalEndpoint.Port

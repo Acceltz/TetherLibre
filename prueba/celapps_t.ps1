@@ -1,7 +1,6 @@
 $src = Get-Content /home/claude/kit/TetherLibre/scripts/servidor.ps1 -Raw
-$i = $src.IndexOf('$LectorCelApps = {'); $j = $src.IndexOf('function Iniciar-Hilo(')
 $CelApps = [hashtable]::Synchronized(@{ activo = $false; serial = ''; base = $null; nombres = $null; lista = @(); t = ''; error = '' })
-Invoke-Expression $src.Substring($i, $j - $i)
+. ([scriptblock]::Create([Management.Automation.Language.Parser]::ParseFile('/home/claude/kit/TetherLibre/scripts/modulos/celular.ps1', [ref]$null, [ref]$null).Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Lector-CelApps' }, $true).Extent.Text)); $LectorCelApps = ${function:Lector-CelApps}
 $Hilos = [hashtable]::Synchronized(@{ parar = $false })
 $pool = [runspacefactory]::CreateRunspacePool(1, 2); $pool.Open()
 $ps = [powershell]::Create(); $ps.RunspacePool = $pool; [void]$ps.AddScript($LectorCelApps).AddArgument($CelApps).AddArgument($Hilos).AddArgument('/home/claude/kit/TetherLibre/prueba/fakeadb_netstats.sh'); $as = $ps.BeginInvoke()

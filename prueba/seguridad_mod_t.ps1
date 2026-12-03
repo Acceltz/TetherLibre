@@ -53,7 +53,7 @@ $Ajustes = Cargar-Ajustes
 Asegurar-Dia
 $a = Sumar $Datos.dia.apps 'm.exe' 1MB 1MB; $a.r = 'C:\Users\x\AppData\Local\Temp\m.exe'
 $e0 = Partes-Modulos 'estado'
-Ver 'antes de la primera vuelta el estado trae «vigilancia» vacía' ($e0.Contains('vigilancia') -and $null -eq $e0.vigilancia) (ConvertTo-Json -Compress $e0)
+Ver 'antes de la primera vuelta el estado trae «vigilancia» vacía' (@($e0.Keys) -ccontains 'vigilancia' -and $null -eq $e0.vigilancia) (ConvertTo-Json -Compress $e0)
 
 # 4) Las tareas por Correr-Tareas, con su nombre en «lentos»
 $Revision.prox = (Get-Date).AddMinutes(5)
