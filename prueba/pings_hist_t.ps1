@@ -8,9 +8,11 @@ $ini = $src.IndexOf('# ======================= Constantes'); $fin = $src.IndexOf
 Invoke-Expression ($src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent $PSScriptRoot', "'/home/claude/prueba/off/raiz'"))
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 New-Item -ItemType Directory -Force $DirDatos | Out-Null
 $i2 = $src.IndexOf('# ======================= Ping de juegos'); $f2 = $src.IndexOf('# ======================= Exposición del PC')
 Invoke-Expression $src.Substring($i2, $f2 - $i2)
+$ModuloCargando = 'juegos'; . /home/claude/kit/TetherLibre/scripts/modulos/juegos.ps1; $ModuloCargando = ''; $null = Llamar-Modulos 'iniciar'
 $AdbExe = '/home/claude/prueba/fakeadb.sh'; $Proc.modo = 'celular'; $S.fase = 'conectado'; $S.prefijo = @('-s', 'ABC123')
 if ($fase -eq 1) {
     if (Test-Path $ArchPings) { Remove-Item $ArchPings }

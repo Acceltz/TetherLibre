@@ -6,6 +6,7 @@
 <title>TetherLibre</title>
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
+<script src="/vistas/exposicion.js" defer></script>
 </head>
 <body>
 <aside class="riel">
@@ -103,6 +104,10 @@
         <div class="cifra baja"><small>Descarga</small><b id="jg-vd">0</b></div>
         <div class="cifra sube"><small>Subida</small><b id="jg-vu">0</b></div>
       </div>
+      <div class="caja c7"><h2>Prioridad del juego</h2><div id="jg-prio"></div>
+        <canvas class="grafica" id="jg-prio-graf" role="img" aria-label="Ping de los últimos dos minutos"></canvas></div>
+      <div class="caja c5"><h2>Quién usa la red ahora</h2><div id="jg-top"></div></div>
+      <div class="caja c12"><h2>Redes</h2><div id="jg-redes"></div></div>
       <div class="caja c6"><h2>Conexión</h2><div id="jg-estado"></div></div>
       <div class="caja c6"><h2>Avisos importantes</h2><div id="jg-avisos"></div></div>
     </div>
@@ -260,6 +265,8 @@
       <span class="cuenta" id="j-desde"></span>
     </div>
     <div class="rejilla">
+      <div class="caja c6"><h2>Prioridad del juego</h2><div id="j-prio"></div></div>
+      <div class="caja c6"><h2>Redes</h2><div id="j-redes"></div></div>
       <div class="c12">
         <h2>Partida en curso</h2>
         <div class="tabla-caja"><table>
@@ -397,6 +404,33 @@
         <div class="ajuste">
           <div><b>Velocidad estable</b><p>Con los datos del celular, los programas usan HTTPS normal en vez de QUIC (HTTP/3), que se corta y se vuelve lento al pasar por el cable USB.</p></div>
           <button class="interruptor" id="aj-quic" role="switch" aria-checked="true" aria-label="Velocidad estable"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Dos redes</b><p>Con los datos del celular y además un Wi-Fi o cable con internet, TetherLibre mide las dos y las reparte. Si una se cae, todo sigue por la otra.</p></div>
+          <button class="interruptor" id="aj-dos" role="switch" aria-checked="true" aria-label="Dos redes"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Reparto de las dos redes</b><p>La más rápida: el juego y las descargas van juntos por la red más rápida y el limitador frena las descargas apenas sube el retardo del juego; la otra red queda de respaldo. Separadas: el juego va por la red más estable y lo demás por la otra.</p></div>
+          <div class="opciones" id="aj-modo">
+            <label><input type="radio" name="modoRedes" value="rapida"> La más rápida</label>
+            <label><input type="radio" name="modoRedes" value="separar"> Separadas</label>
+          </div>
+        </div>
+        <div class="ajuste">
+          <div><b>Descargas por el Wi-Fi durante la partida</b><p>Tope para Steam, torrents y demás descargas que salen por el Wi-Fi mientras juegas por la otra red: así no cargan el PC ni el router. Vacío o 0: sin tope.</p></div>
+          <div class="botones"><label class="campo-min"><input type="number" id="aj-tope" min="0" step="10" placeholder="sin tope" aria-label="Tope de descargas por el Wi-Fi en Mb/s"> Mb/s</label><button class="btn mini" id="aj-tope-guardar">Guardar</button></div>
+        </div>
+        <div class="ajuste">
+          <div><b>Prioridad del juego</b><p>Con los datos del celular, mientras hay un juego abierto (o el modo juego), el juego va por una vía directa y las demás aplicaciones quedan con una parte de la velocidad, que se ajusta sola según el ping.</p></div>
+          <button class="interruptor" id="aj-prio" role="switch" aria-checked="true" aria-label="Prioridad del juego"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Ahorro de datos del celular al jugar</b><p>Enciende el Ahorro de datos de Android mientras dura la partida, para frenar las descargas en segundo plano de las apps del celular (por ejemplo, la Play Store), y lo apaga al terminar.</p><p class="tenue" id="aj-prio-ahorro-nota"></p></div>
+          <button class="interruptor" id="aj-prio-ahorro" role="switch" aria-checked="true" aria-label="Ahorro de datos del celular al jugar"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Velocidad de las demás apps al jugar</b><p>Vacío: automática según el ping. Con un valor, queda fija en Mb/s.</p><p class="tenue" id="aj-prio-nota"></p></div>
+          <div class="botones"><label class="campo-min">Bajada <input type="number" id="aj-prio-d" min="0" step="0.5" placeholder="auto" aria-label="Bajada de las demás apps en Mb/s"></label><label class="campo-min">Subida <input type="number" id="aj-prio-u" min="0" step="0.5" placeholder="auto" aria-label="Subida de las demás apps en Mb/s"></label><button class="btn mini" id="aj-prio-guardar">Guardar</button></div>
         </div>
         <div class="ajuste">
           <div><b>Apagar el anclaje USB del celular</b><p>Si el celular enciende el anclaje USB al conectar el cable, TetherLibre lo apaga (el operador lo cuenta como compartir datos). El cable se reconecta un instante.</p></div>

@@ -3,6 +3,7 @@ $i = $src.IndexOf('function Atender-Cola'); $j = $src.IndexOf('$proximo = [DateT
 $E = @{}
 function Atender($ctx) { $b = [Text.Encoding]::UTF8.GetBytes('ok'); $ctx.Response.OutputStream.Write($b,0,2); $ctx.Response.Close(); $script:atendidas++ }
 function Json($c,$o,$n){}
+function Revisar-Diferidas {}; function Cronometrar {}
 $script:atendidas = 0
 $oyente = New-Object Net.HttpListener; $oyente.Prefixes.Add('http://127.0.0.1:47899/'); $oyente.Start()
 $tarea = $oyente.GetContextAsync()

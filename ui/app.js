@@ -100,15 +100,27 @@
     trafico: ['Tráfico', [['conexiones', 'Conexiones'], ['servidores', 'Servidores'], ['analisis:grafica', 'Gráfica'], ['analisis:protocolos', 'Protocolos'],
       ['analisis:conversaciones', 'Conversaciones'], ['analisis:mapa', 'Mapa'], ['analisis:dns', 'Consultas DNS'], ['analisis:captura', 'Captura']]],
     juegos: ['Juegos', [['juegos']]],
-    seguridad: ['Seguridad', [['exposicion', 'Exposición y revisión'], ['reglas', 'Reglas y bloqueos'], ['registro', 'Registro']]],
+    seguridad: ['Seguridad', [['reglas', 'Reglas y bloqueos'], ['registro', 'Registro']]],
     ajustes: ['Ajustes', [['ajustes']]]
   };
   const grupoDe = (v) => Object.keys(GRUPOS).find((g) => GRUPOS[g][1].some(([k]) => k.split(':')[0] === v));
   const ultimaDe = {};
   let vista = 'panel';
+  // Vistas en su propio archivo (ui/vistas/<nombre>.js): se registran con TL.vista y entran solas en el menú de su grupo.
+  const VISTAS = {};
+  function registrarVista(nombre, def) {
+    const subs = GRUPOS[def.grupo] && GRUPOS[def.grupo][1];
+    if (!subs) { console.error('Vista sin grupo conocido: ' + nombre); return; }
+    VISTAS[nombre] = def;
+    if (!TITULOS[nombre]) TITULOS[nombre] = def.titulo;
+    if (!subs.some(([k]) => k === nombre)) subs.splice(def.posicion ?? subs.length, 0, [nombre, def.titulo]);
+    $('subnav').dataset.g = '';
+    if (grupoDe(vista) === def.grupo) ir(vista);
+  }
   function ir(v) {
-    vista = v;
     const g = grupoDe(v), pest = v === 'analisis' ? 'analisis:' + anSub : v;
+    if (!g) return;
+    vista = v;
     ultimaDe[g] = pest;
     document.querySelectorAll('.vista').forEach((s) => { s.hidden = s.dataset.vista !== v; });
     document.querySelectorAll('.nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.ir === g ? 'page' : 'false'));
@@ -357,6 +369,7 @@
     else if (est.confirmando) texto = 'Confirma la instalación en el cuadro que apareció en la pantalla.';
     else if (pend.length) { texto = 'Hay una actualización lista para instalar: ' + pend.map((x) => x.archivo).join(', ') + '.'; accion = 'actualizar'; }
     else if (est.motorNuevo) { texto = 'Hay una versión nueva del motor de TetherLibre.'; accion = 'reiniciar'; }
+    else if (est.actualizacionError) texto = 'La actualización de la carpeta «actualizacion» todavía no se puede instalar: ' + est.actualizacionError;
     $('actualiza').hidden = !texto;
     $('actualiza-texto').textContent = texto;
     b.hidden = !accion;
@@ -429,7 +442,9 @@
     const color = clase === 'ok' ? 'var(--acento)' : clase === 'medio' ? 'var(--pirita)' : clase === 'mal' ? 'var(--mal)' : clase === 'est' ? 'var(--estructura)' : 'var(--tx3)';
     $('mini-punto').style.background = color;
     $('mini-texto').textContent = nombre;
-    $('mini-version').textContent = 'versión ' + (est.versionApp || '—') + ' · sing-box ' + est.version;
+    const mods = Array.isArray(est.modulos) ? est.modulos : [], malos = mods.filter((x) => x.error);
+    $('mini-version').textContent = 'versión ' + (est.versionApp || '—') + (est.revision ? ' (' + est.revision + ')' : '') + ' · sing-box ' + est.version + (malos.length ? ' · ' + malos.length + (malos.length > 1 ? ' módulos con error' : ' módulo con error') : '');
+    $('mini-version').title = mods.length ? 'Módulos del motor: ' + mods.map((x) => x.nombre + (x.error ? ' (' + x.error + ')' : '')).join(', ') : '';
     const bc = $('btn-conectar');
     bc.disabled = false;
     if (est.quiere) { bc.textContent = 'Apagar datos del celular'; bc.classList.add('alto'); }
@@ -536,9 +551,10 @@
   }
   // Ejes con marcas redondas (1, 2 o 5 en la unidad que se muestra) y su valor a la izquierda; abajo, el tiempo.
   // enBits: velocidades (b/s, pasos de 1000); si no, bytes (pasos de 1024). tiempo: [[fracción 0–1, texto], …].
-  function ejes(g, css, w, alto, maxV, enBits, tiempo) {
-    const mult = enBits ? 8 : 1, baseU = enBits ? 1000 : 1024, fmt = enBits ? bits : bytes;
-    maxV = Math.max(maxV, baseU / mult); const dm = maxV * mult; let u = 1; while (dm / u >= baseU) u *= baseU;
+  // fmtPropio: otra unidad (por ejemplo ms) sin pasos de mil.
+  function ejes(g, css, w, alto, maxV, enBits, tiempo, fmtPropio) {
+    const mult = fmtPropio || !enBits ? 1 : 8, baseU = fmtPropio ? 1e12 : enBits ? 1000 : 1024, fmt = fmtPropio || (enBits ? bits : bytes);
+    maxV = Math.max(maxV, fmtPropio ? 10 : baseU / mult); const dm = maxV * mult; let u = 1; while (dm / u >= baseU) u *= baseU;
     const bruto = dm / u / 4, p = Math.pow(10, Math.floor(Math.log10(bruto))), f = bruto / p;
     const paso = ((f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p * u) / mult, tope = Math.max(1, Math.ceil(maxV / paso)) * paso;
     const marcas = []; for (let v = 0; v <= tope + paso / 1e6; v += paso) marcas.push(v);
@@ -838,6 +854,9 @@
   function itemsPrograma(app, ruta, extra) {
     return [...(extra || []),
       esExe(app) && !protegido(app) && { t: 'Bloquear en todas las redes (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + app, fn: () => hacer({ accion: 'bloquear-programa', app, ruta }, app + ' quedó bloqueado en el cortafuegos de Windows con cualquier red, aunque TetherLibre esté cerrado. Se quita en Seguridad › Reglas y bloqueos.') },
+      esExe(app) && !protegido(app) && (est && aLista(est.ajustes.juegos).includes(app)
+        ? { t: 'Quitar de mis juegos', fn: () => hacer({ accion: 'desmarcar-juego', app }, app + ' ya no tiene prioridad de juego.') }
+        : { t: 'Este es mi juego (prioridad en la red)', fn: () => hacer({ accion: 'marcar-juego', app }, app + ' marcado como juego: tendrá prioridad con los datos del celular. La conexión se reinicia un momento.') }),
       { sep: true },
       { t: 'Ver sus servidores', fn: () => verServidores(app) },
       { t: 'Ver sus conexiones abiertas', fn: () => verConexiones(app) },
@@ -853,7 +872,7 @@
       dominio && { t: 'Bloquear ' + dominio + ' y sus subdominios', peligro: true, fn: () => hacer({ accion: 'bloquear-dominio', dominio }, dominio + ' bloqueado mientras TetherLibre esté abierto. Se quita en Seguridad › Reglas y bloqueos.') },
       ip && { t: 'Bloquear la IP ' + ip + ' (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + ip, fn: () => hacer({ accion: 'bloquear-ip', ip }, 'Conexiones hacia ' + ip + ' bloqueadas en el cortafuegos de Windows.') },
       { sep: true },
-      (dominio || ip) && { t: 'Medir ping', fn: () => api('juegos/medir', { host: dominio || ip }).then(() => aviso('Midiendo el ping a ' + (dominio || ip) + ': míralo en Juegos › Otros servidores.')) },
+      (dominio || ip) && { t: 'Medir ping', fn: () => api('juegos/medir', { host: dominio || ip }).then(() => aviso('Midiendo el ping a ' + (dominio || ip) + ': míralo en Juegos › Otros servidores.'), (e) => aviso('No se pudo medir: ' + e.message)) },
       ip && { t: 'Ver la IP en AbuseIPDB', fn: () => abrirWeb('https://www.abuseipdb.com/check/' + encodeURIComponent(ip)) },
       ip && { t: 'Ver quién es el dueño de la IP (ipinfo)', fn: () => abrirWeb('https://ipinfo.io/' + encodeURIComponent(ip)) },
       dominio && { t: 'Ver el dominio en VirusTotal', fn: () => abrirWeb('https://www.virustotal.com/gui/domain/' + encodeURIComponent(dominio)) },
@@ -876,6 +895,7 @@
   function navegar(dest) {
     const [v, q] = String(dest || '').split('?'), p = new URLSearchParams(q || '');
     if (!TITULOS[v]) return;
+    if (!grupoDe(v)) { aviso('La sección ' + TITULOS[v] + ' no se cargó: vuelve a instalar la actualización.'); return; }
     if (v === 'apps') { $('apps-buscar').value = p.get('buscar') || ''; }
     if (v === 'conexiones') { conApp = p.get('app') || ''; conLimite = 400; conVista = 'lista'; ponerSeg('con-vista', 'lista'); }
     if (v === 'servidores') { srvApp = p.get('app') || ''; srvs = []; }
@@ -933,11 +953,15 @@
   function pintarJuego() {
     if (!est) return;
     const j = juegos || {}, vivo = (j.enVivo || []).find((o) => o.resultado && o.resultado.mediana != null) || (j.enVivo || [])[0];
-    const ctl = (j.referencias || []).find((o) => o.id === 'control'), o = vivo || ctl, r = o && o.resultado;
-    $('jg-ping-t').textContent = vivo ? 'Ping · ' + vivo.juego : 'Ping a internet (sin partida abierta)';
+    const ctl = (j.referencias || []).find((o) => o.id === 'control'), pr = est.prioridad || {};
+    // Con la prioridad activa, el ping que se muestra es el que la controla (al servidor de la partida o a 1.1.1.1).
+    const vivoOk = vivo && vivo.resultado && vivo.resultado.mediana != null;
+    const rp = !vivoOk && (pr.activa || pr.partida) ? resumenSerie(aLista(pr.serie)) : null;
+    const o = vivo || ctl, r = rp || (o && o.resultado);
+    $('jg-ping-t').textContent = rp ? 'Ping · ' + (pr.juego || 'internet') : vivo ? 'Ping · ' + vivo.juego : 'Ping a internet (sin partida abierta)';
     const pg = $('jg-ping'); pg.textContent = r && r.mediana != null ? nf1.format(r.mediana) + ' ms' : r ? 'midiendo…' : '—';
     pg.className = r && r.mediana != null ? clsPing(r.mediana) : '';
-    $('jg-ping-d').textContent = vivo ? vivo.host + ':' + vivo.puerto : '';
+    $('jg-ping-d').textContent = rp ? (pr.medido ? (/^retardo/.test(pr.medido) ? pr.medido : 'medido a ' + pr.medido) : '') : vivo ? vivo.host + ':' + vivo.puerto : '';
     $('jg-jitter').textContent = r && r.jitter != null ? nf1.format(r.jitter) + ' ms' : '—';
     $('jg-perdida').textContent = r && r.perdida != null ? r.perdida + ' %' : '—';
     $('jg-vd').textContent = bits(est.velocidad.d); $('jg-vu').textContent = bits(est.velocidad.u);
@@ -951,6 +975,79 @@
     const av = (est.alertas || []).filter((a) => a.id > juegoDesde && importante(a)).slice(-5).reverse();
     $('jg-avisos').replaceChildren(...(av.length ? av.map((a) => h('div', { class: 'dato' }, h('span', { class: 'tenue' }, hora(a.t)), h('span', { class: 'mal-t corto', title: a.msg }, a.msg)))
       : [h('div', { class: 'tenue' }, 'Ninguno desde que empezó el modo juego. Los demás avisos quedan en Seguridad › Registro.')]));
+    $('jg-prio').replaceChildren(...datosPrio(pr));
+    const top = aLista(pr.top);
+    $('jg-top').replaceChildren(...(top.length ? top.map((a) => dato(a.app + (a.app === pr.app ? ' (juego)' : ''), '↓ ' + bits(a.d) + ' · ↑ ' + bits(a.u), 'num'))
+      : [h('div', { class: 'tenue' }, 'Ninguna aplicación está usando la red ahora.')]));
+    dibujarPing($('jg-prio-graf'), aLista(pr.serie));
+    $('jg-redes').replaceChildren(...datosRedes(est.dosRedes));
+  }
+  // Dos redes: qué red lleva el juego, cuál lo demás y cómo está cada una (retardo HTTP medido cada 3 s en cada salida).
+  function datosRedes(r) {
+    const dato = (a, b, cls) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b));
+    if (!r || !est) return [];
+    if (!r.encendida) return [dato('Estado', 'apagado en Ajustes: todo va por el celular', 'tenue')];
+    if (est.modo !== 'celular') return [dato('Estado', 'se usa con los datos del celular encendidos', 'tenue')];
+    if (!r.disponible) return [dato('Estado', 'conecta el PC también a un Wi-Fi o cable con internet para repartir las redes', 'tenue')];
+    const seg = r.segunda || {}, nom = (k) => (k === 'wifi' ? (seg.tipo || 'Wi-Fi') + (seg.red ? ' · ' + seg.red : '') : 'Datos del celular');
+    if (!r.activa) return [dato('Estado', 'midiendo las dos redes…', 'tenue')];
+    const fila = (k, m) => !m ? dato(nom(k), 'midiendo…', 'tenue')
+      : dato(nom(k), m.caida ? 'sin respuesta' : 'retardo web ' + nf1.format(m.mediana) + ' ms · p95 ' + nf1.format(m.p95) + ' ms · jitter ' + nf1.format(m.jitter) + ' ms · pérdida ' + nf1.format(m.perdida) + ' %',
+        m.caida || m.perdida > 2 || m.jitter > 30 ? 'mal-t' : m.p95 < 120 ? 'ok-t' : 'medio-t');
+    const cap = (c) => (c && c.d > 0 ? bits(c.d) + ' / ' + bits(c.u) : 'sin medir');
+    const rapida = r.modo !== 'separar', resp = r.juego === 'wifi' ? 'celular' : 'wifi';
+    if (rapida) return [dato('Juego y descargas por', nom(r.juego) + (r.failover ? ' (la otra red se cayó)' : r.congelada ? ' · fija durante la partida' : ''), 'ok-t'),
+      r.masivo !== r.juego ? dato('Demás apps por', nom(r.masivo) + ' (la red del juego no responde)', 'medio-t') : dato('Respaldo', nom(resp)),
+      r.reguladoWifi || (est.prioridad && est.prioridad.activa) ? dato('Limitador', 'frena las descargas según el retardo del juego', 'ok-t') : null,
+      fila(r.juego, r[r.juego]), fila(resp, r[resp]),
+      dato('Mayor velocidad vista', 'celular ' + cap(r.capCelular) + ' · ' + (seg.tipo || 'Wi-Fi') + ' ' + cap(r.capWifi), 'num'),
+      h('p', { class: 'tenue' }, 'El retardo web es lo que tarda una petición completa a internet (varias idas y vueltas), no el ping del juego: sirve para comparar las dos redes.')].filter(Boolean);
+    return [dato('Juego por', nom(r.juego) + (r.failover ? ' (cambió porque la otra red se cayó)' : r.congelada ? ' · fija durante la partida' : ''), 'ok-t'),
+      dato('Demás apps por', nom(r.masivo) + (r.masivo === r.juego ? ' (la otra red no responde' + (r.limite ? ' o el celular llegó a su límite' : '') + ')' : r.limite && r.masivo === 'wifi' ? ' (el celular llegó a su límite de datos)' : '')),
+      r.descarga ? dato('Torrents por', nom(r.descarga) + (r.descarga === 'celular' ? ' (el ' + (seg.tipo || 'Wi-Fi') + ' no responde)' : '')) : null,
+      r.reguladoWifi ? dato('Descargas por el ' + (seg.tipo || 'Wi-Fi'), 'comparten la red del juego: se frenan según su retardo', 'medio-t')
+        : r.topeActivo ? dato('Descargas por el ' + (seg.tipo || 'Wi-Fi'), 'hasta ' + nf1.format(r.tope) + ' Mb/s mientras dura la partida') : null,
+      fila(r.juego, r[r.juego]), fila(r.juego === 'wifi' ? 'celular' : 'wifi', r[r.juego === 'wifi' ? 'celular' : 'wifi']),
+      dato('Mayor velocidad vista', 'celular ' + cap(r.capCelular) + ' · ' + (seg.tipo || 'Wi-Fi') + ' ' + cap(r.capWifi), 'num'),
+      h('p', { class: 'tenue' }, 'El retardo web es lo que tarda una petición completa a internet (varias idas y vueltas), no el ping del juego: sirve para comparar las dos redes.')].filter(Boolean);
+  }
+
+  // ---------- Prioridad del juego ----------
+  function resumenSerie(s) {
+    const v = s.slice(-30), ok = v.filter((x) => x >= 0); if (!ok.length) return null;
+    const o = [...ok].sort((a, b) => a - b); let d = 0; for (let i = 1; i < ok.length; i++) d += Math.abs(ok[i] - ok[i - 1]);
+    return { mediana: o[Math.floor(o.length / 2)], jitter: ok.length > 1 ? Math.round((10 * d) / (ok.length - 1)) / 10 : 0, perdida: Math.round((100 * (v.length - ok.length)) / v.length) };
+  }
+  function datosPrio(p) {
+    const dato = (a, b, cls) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b));
+    if (!p || !est) return [];
+    const partida = p.partida ? dato('Partida registrada', p.partida.juego + ' · ' + duracion(p.partida.desde) + ' · en diagnostico\\partidas.csv', 'num') : null;
+    if (!p.encendida) return [dato('Estado', 'apagada en Ajustes: solo se mide el ping de la partida', 'tenue'), partida].filter(Boolean);
+    if (!p.disponible) return [dato('Estado', p.error || 'funciona con los datos del celular', p.error ? 'mal-t' : 'tenue')];
+    const dr = est.dosRedes || {};
+    if (!p.activa && dr.activa && dr.juego !== dr.masivo) return [dato('Estado', 'no hace falta frenar: el juego y las demás apps van por redes distintas', 'ok-t'), partida].filter(Boolean);
+    if (!p.activa) return [dato('Estado', 'lista, esperando un juego', 'tenue'), dato('Se activa', 'al abrir un juego en línea o con el modo juego'), partida].filter(Boolean);
+    const lim = (v) => (v > 0 ? bits(v) : 'libre');
+    return [dato('Prioridad para', p.juego ? p.juego + (p.ip ? ' · ' + p.ip : '') : 'el modo juego', 'ok-t'),
+      dato('Demás apps · bajada', bits(p.usoD) + ' de ' + lim(p.limD), 'num'),
+      dato('Demás apps · subida', bits(p.usoU) + ' de ' + lim(p.limU), 'num'),
+      dato('Límite', p.manual ? 'fijo (Ajustes)' : 'automático · ' + p.recortes + (p.recortes === 1 ? ' ajuste' : ' ajustes') + ' por ping alto'),
+      dato('Ping que lo controla', p.actual != null ? nf1.format(p.actual) + ' ms' + (p.base != null ? ' · normal ' + nf1.format(p.base) + ' ms' : '') : 'midiendo…', p.actual != null ? clsPing(p.actual) : 'tenue'),
+      p.ahorro ? dato('Ahorro de datos del celular', p.ahorro, /cortaba|cortó|no se pudo|no lo permite/.test(p.ahorro) ? 'medio-t' : null) : null, partida].filter(Boolean);
+  }
+  function dibujarPing(cv, serie) {
+    if (!cv || cv.offsetParent === null) return;
+    const { g, w, alto, css } = lienzo(cv);
+    const n = 60, ok = serie.filter((v) => v >= 0);
+    const { x0, y, abajo } = ejes(g, css, w, alto, Math.max(0, ...ok), false, [[0, '−2 min'], [0.5, '−1 min'], [1, 'ahora']], (v) => Math.round(v) + ' ms');
+    const x = (i) => w - ((serie.length - 1 - i) * (w - x0)) / (n - 1);
+    g.strokeStyle = css.getPropertyValue('--acento').trim(); g.lineWidth = 1.5; g.beginPath();
+    let abierto = false;
+    serie.forEach((v, i) => { if (v < 0) { abierto = false; return; } if (abierto) g.lineTo(x(i), y(v)); else { g.moveTo(x(i), y(v)); abierto = true; } });
+    g.stroke();
+    // Paquetes perdidos: marca roja abajo.
+    g.fillStyle = css.getPropertyValue('--mal').trim() || 'red';
+    serie.forEach((v, i) => { if (v < 0) g.fillRect(x(i) - 1.5, abajo - 6, 3, 6); });
   }
 
   // ---------- Reglas, límites y avisos en Ajustes ----------
@@ -1067,12 +1164,14 @@
   $('anf-limpiar').addEventListener('click', () => { (USA[anSub] || []).forEach((k) => { AF[k] = ''; }); $('an-buscar').value = ''; $('anf-min').value = ''; cambioFiltro(); });
   const cuenta = (n, de, nombre) => (n === de ? de + ' ' + nombre : n + ' de ' + de + ' ' + nombre);
   pintarFiltros();
+  // Sin el módulo analisis el motor responde 404 'no existe': se dice así en vez del error crudo.
+  const apiAn = (q) => api('analisis?' + q).catch((e) => { throw e.message === 'no existe' ? new Error('la sección no se cargó; vuelve a instalar la actualización') : e; });
   async function cargarAn() {
     const sub = anSub;
     const r = encodeURIComponent(anPeriodo.valor());
-    const d = sub === 'dns' ? await api('dns') : sub === 'captura' ? await api('captura') : sub === 'mapa' ? await datosMapa(r)
-      : sub === 'grafica' ? await api('analisis?vista=grafica&rango=' + (modoGraf === 'vivo' ? 'vivo' : r))
-      : await api('analisis?vista=' + sub + '&rango=' + r);
+    const d = sub === 'dns' ? await api('dns') : sub === 'captura' ? await api('captura').catch((e) => { if (e.message !== 'no existe') throw e; return { ausente: true, estado: 'apagada', error: 'La sección Captura no se cargó: vuelve a instalar la actualización.', archivos: [] }; }) : sub === 'mapa' ? await datosMapa(r)
+      : sub === 'grafica' ? await apiAn('vista=grafica&rango=' + (modoGraf === 'vivo' ? 'vivo' : r))
+      : await apiAn('vista=' + sub + '&rango=' + r);
     if (sub === anSub) { anDatos = d; cargaVista = (d && d.cargando) || 0; pintarAn(); }
   }
   const tdb = (n) => h('td', { class: 'num', 'data-v': n || 0 }, bytes(n || 0));
@@ -1130,10 +1229,10 @@
       const grab = d.estado === 'grabando', guard = d.estado === 'guardando';
       $('cap-estado').textContent = grab ? 'Grabando desde ' + hora(d.desde) + ' · ' + bytes(d.bytes) : guard ? 'Guardando el archivo…' : d.error ? d.error : 'Sin captura';
       $('cap-estado').className = grab ? 'ok-t' : d.error ? 'mal-t' : '';
-      $('cap-iniciar').disabled = grab || guard; $('cap-detener').disabled = !grab;
+      $('cap-iniciar').disabled = grab || guard || !!d.ausente; $('cap-detener').disabled = !grab; $('cap-carpeta').disabled = !!d.ausente;
       llenar('cap-lista', ...((d.archivos || []).length ? d.archivos.map((f) => h('tr', null, h('td', { class: 'mono' }, f.nombre), tdb(f.bytes), tdf(f.t),
         h('td', { class: 'num' }, h('button', { class: 'btn mini', on: { click: () => abrirCaptura(f.nombre) } }, 'Ver'))))
-        : vacioFila(4, 'Todavía no hay capturas guardadas.')));
+        : vacioFila(4, d.ausente ? 'No disponible.' : 'Todavía no hay capturas guardadas.')));
     }
   }
   // ---------- Mapa: país de cada IP con la base de DB-IP (CC BY 4.0) y el mapa de Natural Earth (dominio público) ----------
@@ -1152,6 +1251,7 @@
     if (geoBase) return geoBase;
     const r = await fetch('/api/geo', { headers: { Authorization: 'Bearer ' + CLAVE }, cache: 'no-store' });
     if (r.status === 202) { const j = await r.json().catch(() => ({})); return { espera: j.estado === 'error' ? j.error || 'No se pudo bajar la base de países.' : 'Bajando la base de países de DB-IP (una vez al mes)…' }; }
+    if (r.status === 404) return { espera: 'La sección Mapa no se cargó: vuelve a instalar la actualización.' };
     if (!r.ok) throw new Error('base de países: HTTP ' + r.status);
     const txt = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
     const v4 = [[], [], []], v6 = [[], [], []], paises = [], idx = new Map();
@@ -1180,7 +1280,7 @@
       const x = await api('expuesto');
       return { g, lista: aLista(x.entrantes).map((e) => ({ ip: String(e.desde).replace(/:\d+$/, ''), apps: [e.programa], n: 1, u: 0, d: 0, redes: ['tcp'] })) };
     }
-    const x = await api('analisis?vista=extremos&rango=' + rango);
+    const x = await apiAn('vista=extremos&rango=' + rango);
     return { g, lista: aLista(x.lista), cargando: x.cargando };
   }
   function pintarMapa(x) {
@@ -1631,6 +1731,8 @@
     llenar('j-fn', ...refs.filter((o) => o.juego === 'Fortnite').map(filaRef));
     const vivo = (j.enVivo || []).map((o) => h('tr', null, h('td', null, o.juego), h('td', { class: 'mono' }, o.host + ':' + o.puerto), ...celdasPing(o), acciones(o)));
     llenar('j-vivo', ...(vivo.length ? vivo : [h('tr', null, h('td', { class: 'vacio', colSpan: 11 }, 'Abre una partida de League of Legends, Valorant, Counter-Strike 2, Dota 2, Fortnite, Rocket League, Apex Legends u Overwatch 2 y su servidor aparecerá aquí. Algunos servidores de juego no responden ping.'))]));
+    $('j-prio').replaceChildren(...datosPrio(est && est.prioridad));
+    $('j-redes').replaceChildren(...datosRedes(est && est.dosRedes));
     const pr = (j.propios || []).map((o) => h('tr', null, h('td', { class: 'mono' }, o.host), ...celdasPing(o), acciones(o)));
     llenar('j-propios', ...(pr.length ? pr : [h('tr', null, h('td', { class: 'vacio', colSpan: 10 }, 'Escribe una IP o el nombre de un servidor y pulsa Medir.'))]));
     // Mientras hay una partida abierta, su ping se vuelve a medir cada 15 s (salvo las que ya están en vivo).
@@ -1646,28 +1748,8 @@
   $('j-host').addEventListener('keydown', (e) => { if (e.key === 'Enter') medirHost(); });
 
   // ---------- Exposición ----------
-  const NIVEL = { normal: ['normal', 'ok'], revisar: ['revisar', 'pir'], riesgo: ['riesgo', 'mal'] };
+  const NIVEL = { normal: ['normal', 'ok'], revisar: ['revisar', 'pir'], riesgo: ['riesgo', 'mal'], bloqueado: ['bloqueado', 'ok'] };
   const etqNivel = (n) => { const x = NIVEL[n] || [n, '']; return h('span', { class: 'etq ' + x[1] }, x[0]); };
-  function pintarExp(x) {
-    $('x-tunel').replaceChildren(
-      h('div', { class: 'dato' }, h('span', null, 'Con los datos del celular'), x.tunel ? h('span', { class: 'ok-t' }, 'cerrada') : h('span', { class: 'tenue' }, 'sin usar ahora')),
-      h('div', { class: 'dato' }, h('span', null, 'Conexiones entrantes ahora'), h('span', { class: (x.entrantes || []).length ? 'medio-t num' : 'num' }, String((x.entrantes || []).length))),
-      h('div', { class: 'dato' }, h('span', null, 'Puertos que reciben conexiones'), h('span', { class: 'num' }, String((x.abiertos || []).length))),
-      h('div', { class: 'dato' }, h('span', null, 'Para revisar'), h('span', { class: 'num' }, String((x.abiertos || []).filter((a) => a.nivel !== 'normal').length))));
-    $('x-fw').replaceChildren(...((x.cortafuegos || []).length ? x.cortafuegos.map((f) => h('div', { class: 'dato' },
-      h('span', null, { Domain: 'Dominio', Private: 'Privado', Public: 'Público' }[f.perfil] || f.perfil),
-      h('span', { class: f.activo ? 'ok-t' : 'mal-t' }, f.activo ? 'activo' : 'apagado'))) : [h('div', { class: 'tenue' }, 'Sin datos del cortafuegos.')]));
-    const ent = (x.entrantes || []).map((e) => h('tr', null, h('td', { class: 'mono' }, e.desde), h('td', { class: 'num' }, e.puerto), h('td', null, e.programa)));
-    llenar('x-entrantes', ...(ent.length ? ent : [h('tr', null, h('td', { class: 'vacio', colSpan: 3 }, 'Ningún equipo está conectado a tu PC.'))]));
-    const ab = (x.abiertos || []).map((a) => h('tr', null, h('td', null, h('span', { class: 'etq ' + (a.proto === 'UDP' ? 'est' : '') }, a.proto)),
-      h('td', { class: 'num' }, a.puerto), h('td', { class: 'mono' }, a.dir), h('td', null, a.programa), h('td', null, a.que || h('span', { class: 'tenue' }, 'sin descripción')),
-      h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[a.nivel] }, etqNivel(a.nivel)), h('td', null, a.consejo || (a.nivel === 'revisar' ? 'Escucha en todas las redes: si no reconoces el programa, ciérralo o desinstálalo.' : '')),
-      h('td', { class: 'num' }, btnAcciones(() => itemsPuerto(a)))));
-    llenar('x-abiertos', ...(ab.length ? ab : [h('tr', null, h('td', { class: 'vacio', colSpan: 8 }, 'No hay puertos abiertos a la red.'))]));
-    const sal = x.salida || [];
-    $('x-salida-nota').textContent = (x.salidaTotal || 0) + ' sockets UDP en los puertos que Windows reparte para salir (' + (x.rango || '') + '). Cada consulta DNS, llamada, juego o conexión QUIC abre uno y se cierra al terminar; no aceptan conexiones nuevas desde internet. Con el monitoreo encendido, sing-box (el túnel de TetherLibre) es quien los abre en nombre de los demás programas, por eso aparece con muchos.';
-    $('x-salida').replaceChildren(...sal.map((o) => h('div', { class: 'dato' }, h('span', null, o.programa), h('span', { class: 'num' }, String(o.n)))));
-  }
   let revDatos = null;
   $('x-rev-todos').addEventListener('change', () => pintarRev(revDatos));
   async function revisarAhora() {
@@ -1708,7 +1790,7 @@
     llenar('x-rev-destinos', ...(de.length ? de : [h('tr', null, h('td', { class: 'vacio', colSpan: 5 }, 'Ningún destino aparece en las listas de malware ni hay señales de minería o Tor.'))]));
     const todos = $('x-rev-todos').checked, pr = (r.programas || []).filter((p) => todos || p.nivel !== 'normal');
     llenar('x-rev-programas', ...(pr.length ? pr.map((p) => h('tr', null, h('td', null, p.app), h('td', { class: 'mono' }, p.ruta), h('td', null, p.firma === 'Valid' ? 'válida' : p.firma === 'NotSigned' ? 'sin firma' : p.firma),
-      h('td', null, p.editor), h('td', { class: 'num', 'data-v': p.mb }, nf1.format(p.mb) + ' MB'), h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2 }[p.nivel] }, etqNivel(p.nivel), (p.motivos || []).length ? h('span', { class: 'ruta' }, p.motivos.join(' · ')) : null),
+      h('td', null, p.editor), h('td', { class: 'num', 'data-v': p.mb }, nf1.format(p.mb) + ' MB'), h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2, bloqueado: 3 }[p.nivel] }, etqNivel(p.nivel), (p.motivos || []).length ? h('span', { class: 'ruta' }, p.motivos.join(' · ')) : null),
       h('td', { class: 'num' }, btnAcciones(() => itemsPrograma(p.app, p.ruta)))))
       : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, (r.programas || []).length ? 'Todos los programas están firmados y en carpetas normales. Marca «Mostrar todos» para verlos.' : 'Sin programas registrados.'))]));
   }
@@ -1748,6 +1830,17 @@
     const sw = $('aj-discreto'); sw.setAttribute('aria-checked', est.ajustes.discreto ? 'true' : 'false');
     $('aj-quic').setAttribute('aria-checked', est.ajustes.quicTcp !== false ? 'true' : 'false');
     pintarLimites();
+    $('aj-dos').setAttribute('aria-checked', est.ajustes.dosRedes !== false ? 'true' : 'false');
+    if (document.activeElement !== $('aj-tope')) $('aj-tope').value = est.ajustes.topeDescargas > 0 ? est.ajustes.topeDescargas : '';
+    document.querySelectorAll('#aj-modo input').forEach((x) => { x.checked = x.value === (est.ajustes.modoRedes || 'rapida'); });
+    $('aj-prio').setAttribute('aria-checked', est.ajustes.prioridad !== false ? 'true' : 'false');
+    $('aj-prio-ahorro').setAttribute('aria-checked', est.ajustes.prioAhorro !== false ? 'true' : 'false');
+    const pm = est.ajustes.prioManual || {}, cap = est.ajustes.capacidad || {}, jm = aLista(est.ajustes.juegos), pa = est.prioridad && est.prioridad.ahorro;
+    if (document.activeElement !== $('aj-prio-d')) $('aj-prio-d').value = pm.d > 0 ? pm.d : '';
+    if (document.activeElement !== $('aj-prio-u')) $('aj-prio-u').value = pm.u > 0 ? pm.u : '';
+    $('aj-prio-nota').textContent = (cap.d > 0 ? 'Velocidad máxima vista con el celular: ' + bits(cap.d) + ' de bajada y ' + bits(cap.u) + ' de subida.' : 'Todavía no se ha medido la velocidad del celular.')
+      + (jm.length ? ' Juegos marcados: ' + jm.join(', ') + ' (se quitan con Acciones).' : '');
+    $('aj-prio-ahorro-nota').textContent = pa ? 'Última vez: ' + pa + '.' : '';
     $('aj-anclaje').setAttribute('aria-checked', est.ajustes.apagarAnclaje !== false ? 'true' : 'false');
     $('aj-torrent').setAttribute('aria-checked', est.ajustes.torrentCel !== false ? 'true' : 'false');
     const tc = torrent(), tt = est.torrent || {};
@@ -1782,6 +1875,28 @@
   $('aj-t-ent').addEventListener('click', () => guardarTorrent({ entrantes: !torrent().entrantes }));
   $('aj-t-guardar').addEventListener('click', () => guardarTorrent({ limite: Math.max(0, Number($('aj-t-lim').value) || 0) }));
   $('aj-t-lim').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('aj-t-guardar').click(); });
+  $('aj-modo').addEventListener('change', async (e) => {
+    try { await api('ajustes', { modoRedes: e.target.value }); refrescarEstado(); } catch (er) { aviso('No se pudo guardar: ' + er.message); }
+  });
+  $('aj-tope-guardar').addEventListener('click', async () => {
+    try { await api('ajustes', { topeDescargas: Math.max(0, Number($('aj-tope').value) || 0) }); aviso('Tope de descargas guardado.'); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-tope').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('aj-tope-guardar').click(); });
+  $('aj-dos').addEventListener('click', async () => {
+    try { await api('ajustes', { dosRedes: est.ajustes.dosRedes === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-prio').addEventListener('click', async () => {
+    try { await api('ajustes', { prioridad: est.ajustes.prioridad === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-prio-ahorro').addEventListener('click', async () => {
+    try { await api('ajustes', { prioAhorro: est.ajustes.prioAhorro === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-prio-guardar').addEventListener('click', async () => {
+    try {
+      await api('ajustes', { prioManual: { d: Math.max(0, Number($('aj-prio-d').value) || 0), u: Math.max(0, Number($('aj-prio-u').value) || 0) } });
+      aviso('Velocidad de las demás apps al jugar guardada.'); refrescarEstado();
+    } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
   $('aj-quic').addEventListener('click', async () => {
     try { await api('ajustes', { quicTcp: est.ajustes.quicTcp === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
   });
@@ -1820,7 +1935,7 @@
   const CADENCIA = { juego: 1500, panel: 3000, apps: 2000, conexiones: 1500, servidores: 5000, analisis: 2000, juegos: 1500, exposicion: 6000, reglas: 0, registro: 2500, ajustes: 0 };
   let ultimaVista = 0, ocupado = false, avisoVista = false;
   function cadencia() {
-    const base = CADENCIA[vista];
+    const base = CADENCIA[vista] ?? VISTAS[vista]?.cadencia;
     const p = vista === 'panel' ? topPeriodo : vista === 'apps' ? appsPeriodo : vista === 'servidores' ? srvPeriodo
       : vista === 'analisis' && !['dns', 'captura'].includes(anSub) && !(anSub === 'grafica' && modoGraf === 'vivo') ? anPeriodo : null;
     if (!p) return base;
@@ -1849,10 +1964,10 @@
       }
       else if (vista === 'analisis') await cargarAn();
       else if (vista === 'juegos') { juegos = await api('juegos'); pintarJuegos(); }
-      else if (vista === 'juego') { juegos = await api('juegos'); pintarJuegos(); pintarJuego(); }
-      else if (vista === 'exposicion') { const [x, sg] = await Promise.all([api('expuesto'), api('seguridad')]); pintarExp(x); pintarRev(sg); pintarRevPanel(sg); }
+      else if (vista === 'juego') { juegos = await api('juegos').catch(() => null); if (juegos) pintarJuegos(); pintarJuego(); }
       else if (vista === 'registro') await cargarReg(false);
       else if (vista === 'reglas') await cargarReglas();
+      else if (VISTAS[vista]) await VISTAS[vista].cargar();
       if (avisoVista) { avisoVista = false; aviso(''); }
     } catch (e) {
       // Si una sección no carga, se dice en vez de dejarla vacía (la caída general la avisa refrescarEstado).
@@ -1868,6 +1983,8 @@
     refrescarEstado(); refrescarVista(false); cargarHistorial(false); pintarSaltos();
   }, 1000);
   window.addEventListener('resize', () => est && dibujar(est.serieD || [], est.serieU || []));
+  // Lo que pueden usar las vistas de ui/vistas/ (solo scripts del mismo origen: la CSP no deja cargar otros).
+  window.TL = Object.freeze({ vista: registrarVista, api, $, h, llenar, etqNivel, btnAcciones, itemsPuerto, pintarRev, pintarRevPanel });
   ir('panel');
   if (modoJuego) ponerJuego(true);
   refrescarEstado();

@@ -46,14 +46,35 @@ Start-Sleep -Seconds 2
 
 '4. Instalando la versión nueva'
 $nuevos = @('TetherLibre.exe', 'LEEME.txt', 'scripts\servidor.ps1', 'ui\index.html', 'ui\app.js', 'ui\app.css')
+# Si la actualización trae manifiesto, se instala lo que él pide (con las mismas rutas permitidas que usa el motor), cada
+# archivo solo si tiene su MD5, y el manifiesto de último y solo si no faltó ninguno. Un manifiesto inservible no cuenta.
+$md5 = @{}; $fallo = $false
+$man = Join-Path $app 'actualizacion\manifiesto.json'
+if (Test-Path -LiteralPath $man) {
+    try {
+        $arch = (Get-Content -LiteralPath $man -Raw -Encoding UTF8 | ConvertFrom-Json).archivos
+        if ($arch -isnot [Management.Automation.PSCustomObject]) { throw 'sin archivos' }
+        $todos = @($arch.PSObject.Properties)
+        $pedidos = @($todos | Where-Object { $_.Name -cmatch '^(TetherLibre\.exe|LEEME\.txt|scripts(\\[a-z0-9_-]+)?\\[a-z0-9_-]+(\.[a-z0-9_-]+)*\.ps1|ui(\\[a-z0-9_-]+)?\\[a-z0-9_-]+(\.[a-z0-9_-]+)*\.(html|js|css|svg|png))\z' -and $_.Value -is [string] -and $_.Value -match '^[0-9a-f]{32}\z' })
+        if (-not $pedidos.Count) { throw 'sin archivos' }
+        if ($pedidos.Count -lt $todos.Count) { "  el manifiesto pide rutas no permitidas: se omiten" }
+        foreach ($x in $pedidos) { $md5[$x.Name] = $x.Value.ToLower() }
+        $nuevos = @($pedidos | ForEach-Object { $_.Name }) + 'manifiesto.json'
+    } catch { "  el manifiesto está dañado: se instala lo de siempre"; $md5 = @{} }
+}
 foreach ($f in $nuevos) {
     $de = Join-Path $app "actualizacion\$f"; $a = Join-Path $app $f
-    if (-not (Test-Path -LiteralPath $de)) { "  falta $f en la carpeta actualizacion"; continue }
+    if ($f -eq 'manifiesto.json' -and $fallo) { "  manifiesto.json no se instala: faltó algún archivo o no coincide"; continue }
+    if ($md5[$f] -and (Test-Path -LiteralPath $a) -and (Get-FileHash -LiteralPath $a -Algorithm MD5).Hash -eq $md5[$f]) { "  $f ya estaba instalado"; continue }
+    if (-not (Test-Path -LiteralPath $de)) { "  falta $f en la carpeta actualizacion"; if ($md5[$f]) { $fallo = $true }; continue }
+    if ($md5[$f] -and (Get-FileHash -LiteralPath $de -Algorithm MD5).Hash -ne $md5[$f]) { "  $f NO es el que pide el manifiesto: no se instala"; $fallo = $true; continue }
     try {
+        New-Item -ItemType Directory -Force (Split-Path -Parent $a) | Out-Null
         Copy-Item -LiteralPath $de -Destination $a -Force -ErrorAction Stop
         $ok = (Get-FileHash -LiteralPath $de -Algorithm MD5).Hash -eq (Get-FileHash -LiteralPath $a -Algorithm MD5).Hash
         "  $f $(if ($ok) { 'instalado' } else { 'NO COINCIDE' })"
-    } catch { "  $f NO se pudo copiar: $($_.Exception.Message)" }
+        if (-not $ok) { $fallo = $true }
+    } catch { "  $f NO se pudo copiar: $($_.Exception.Message)"; $fallo = $true }
 }
 
 '5. Abriendo TetherLibre'

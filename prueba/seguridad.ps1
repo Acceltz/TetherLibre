@@ -5,12 +5,12 @@ $ini = $src.IndexOf('# ======================= Constantes'); $fin = $src.IndexOf
 Invoke-Expression ($src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent $PSScriptRoot', "'/home/claude/prueba/raiz'"))
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 function Get-NetConnectionProfile { [pscustomobject]@{ Name = 'RedPrueba'; InterfaceAlias = 'Wi-Fi'; IPv4Connectivity = 'Internet'; IPv6Connectivity = 'NoTraffic' } }
 function Evento($t, $m) { if ($t -eq 'seguridad') { $Seg.ultimo = $m } }
 New-Item -ItemType Directory -Force $DirUI, $DirConsumo | Out-Null
 '<html></html>' | Set-Content (Join-Path $DirUI 'index.html'); '' | Set-Content (Join-Path $DirUI 'app.js'); '' | Set-Content (Join-Path $DirUI 'app.css')
-$i2 = $src.IndexOf('$Estaticos = @{'); $f2 = $src.IndexOf('function Responder')
-Invoke-Expression $src.Substring($i2, $f2 - $i2)
+$Estaticos = Leer-Estaticos
 $Token = 'T' * 43; $Verificador = 'V' * 43
 $Ajustes = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @() }
 

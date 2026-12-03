@@ -14,4 +14,6 @@ Instalador: makensis 3.09 con instalador/TetherLibre.nsi (ORIGEN = carpeta del p
 Pruebas: pwsh 7 en Linux (prueba/*.ps1; analisis_t necesita logs_srv.py corriendo; pings_hist_t se corre con -fase 1 y luego -fase 2)
   y Playwright (prueba-ui/*.py; prueba_9k_*.py usan /home/claude/dev/pruebas9k/an_ejemplo.json, que sale de prueba/an_ejemplo.ps1 con un día de ejemplo).
 OJO: Windows PowerShell 5.1 guarda arreglos de New-Object como {value,Count}; usar [Array]::CreateInstance.
-No se agregan archivos nuevos a ui/: el motor viejo solo copia index.html, app.js y app.css al actualizar.
+Manifiesto (desde el motor 10a): «python3 armar_manifiesto.py <carpeta armada>» escribe <carpeta>/manifiesto.json con la ruta y el MD5
+  de TetherLibre.exe, LEEME.txt y todo scripts/ y ui/ (una subcarpeta como máximo). Va en cada actualización y en el instalador; con él
+  se pueden agregar archivos y subcarpetas nuevas en scripts/ y ui/. El motor 9u y anteriores solo copian sus seis archivos de siempre.

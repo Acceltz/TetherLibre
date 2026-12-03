@@ -3,10 +3,11 @@ $ErrorActionPreference = 'Stop'
 $src = Get-Content /home/claude/kit/TetherLibre/scripts/servidor.ps1 -Raw
 $ini = $src.IndexOf('# ======================= Constantes'); $fin = $src.IndexOf('# ======================= Utilidades')
 Invoke-Expression ($src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent $PSScriptRoot', "'/home/claude/prueba/off/raiz'"))
-$i2 = $src.IndexOf('$Referencias = @('); $f2 = $src.IndexOf('function Destino-Valido')
+$i2 = $src.IndexOf('$ProcesosJuego = @{'); $f2 = $src.IndexOf('function Destino-Valido')
 Invoke-Expression $src.Substring($i2, $f2 - $i2)
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 New-Item -ItemType Directory -Force $DirDatos | Out-Null
 foreach ($h in '104.160.136.3','dynamodb.us-east-1.amazonaws.com','1.1.1.1; rm -rf /','$(reboot)','a b','999.1.1.1','x" && reboot') { "{0,-34} valido={1}" -f $h, (Destino-Valido $h) }
 # Simula ping desde el celular

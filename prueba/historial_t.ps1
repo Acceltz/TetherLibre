@@ -5,6 +5,7 @@ $ini = $src.IndexOf('# ======================= Constantes'); $fin = $src.IndexOf
 Invoke-Expression ($src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent $PSScriptRoot', "'/home/claude/prueba/raiz'"))
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 $i2 = $src.IndexOf('$LectorDias = {'); $f2 = $src.IndexOf('function Cargar-Resumen')
 Invoke-Expression $src.Substring($i2, $f2 - $i2)
 function Evento($t,$m){ Write-Host "EVENTO $t $m" }
@@ -29,7 +30,9 @@ Escribir-Texto (Archivo-Dia $f40) (ConvertTo-Json -InputObject (Dia @{ 'viejo.ex
 Asegurar-Dia
 $Datos.dia.apps['chrome.exe'] = @{ u = 1.0; d = 10.0; r = 'C:\x\chrome.exe' }
 $Datos.dia.conv['tcp|1.2.3.4|443'] = @{ u = 1.0; d = 1.0; ip = '1.2.3.4'; pt = '443'; p = 'tls'; h = 'a.example.com'; apps = @('chrome.exe'); n = 1; t1 = '2026-12-02T08:00:00'; t2 = '2026-12-02T08:05:00' }
-function Esperar { for ($i = 0; $i -lt 100; $i++) { Revisar-Historial; if (-not $Historial.hilo -and -not $Historial.cola.Count) { return }; Start-Sleep -Milliseconds 100 } ; 'TIMEOUT' }
+function Esperar { for ($i = 0; $i -lt 100; $i++) { Revisar-Historial; if (-not $Historial.hilo -and -not $Historial.cola.Count -and -not $Historial.juntando) { return }; Start-Sleep -Milliseconds 100 } ; 'TIMEOUT' }
+# 10d: un periodo con hoy se junta en un hilo; como el panel, se vuelve a pedir cuando el hilo terminó.
+function Ya([string]$r) { foreach ($k in 1..2) { $E.cargando = 0; [void](Lista-Apps $r); Esperar } }
 $E.cargando = 0; $hl = Lista-Historial; 'HISTORIAL 1: cargando=' + $hl.cargando + ' dias=' + @($hl.dias).Count
 Esperar
 $hl = Lista-Historial; 'HISTORIAL 2: ' + (ConvertTo-Json -InputObject $hl -Depth 5 -Compress)
@@ -37,9 +40,10 @@ $hl = Lista-Historial; 'HISTORIAL 2: ' + (ConvertTo-Json -InputObject $hl -Depth
 $E.cargando = 0; $l = Lista-Apps 'ayer'; 'AYER 1: n=' + @($l).Count + ' cargando=' + $E.cargando
 Esperar
 $E.cargando = 0; $l = Lista-Apps 'ayer'; 'AYER 2: ' + (($l | % { "$($_.app)=$($_.d)/$($_.u) act=$($_.activas)" }) -join ' | ') + ' cargando=' + $E.cargando
-$E.cargando = 0; [void](Lista-Apps '7d'); Esperar; $E.cargando = 0; $l = Lista-Apps '7d'; '7D: ' + (($l | % { "$($_.app)=$($_.d)" }) -join ' | ')
-$E.cargando = 0; [void](Lista-Apps 'todo'); Esperar; $l = Lista-Apps 'todo'; 'TODO: ' + (($l | % { "$($_.app)=$($_.d)" }) -join ' | ')
+Ya '7d'; $E.cargando = 0; $l = Lista-Apps '7d'; '7D: ' + (($l | % { "$($_.app)=$($_.d)" }) -join ' | ')
+Ya 'todo'; $l = Lista-Apps 'todo'; 'TODO: ' + (($l | % { "$($_.app)=$($_.d)" }) -join ' | ')
 $l = Lista-Apps $f3; 'DIA f3 (cargando ' + $E.cargando + ')'; Esperar; $l = Lista-Apps $f3; 'DIA f3: ' + (($l | % { "$($_.app)=$($_.d)" }) -join ' | ')
+Ya '7d'
 'HOSTS 7d: ' + ((Lista-Hosts '7d' | % { "$($_.host)=$($_.d) t=$($_.t)" }) -join ' | ')
 'CONV 7d: ' + (ConvertTo-Json -InputObject (Lista-Conversaciones '7d') -Depth 4 -Compress)
 'EXT 7d: ' + (ConvertTo-Json -InputObject (Lista-Extremos '7d') -Depth 4 -Compress)

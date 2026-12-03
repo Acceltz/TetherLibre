@@ -7,7 +7,7 @@ $ini = $src.IndexOf('# ======================= Constantes'); $fin = $src.IndexOf
 Invoke-Expression ($src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent $PSScriptRoot', "'/home/claude/prueba/off/raiz'"))
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
-$i2 = $src.IndexOf('$BajarGeo = {'); $f2 = $src.IndexOf('function Pedir-Geo'); Invoke-Expression $src.Substring($i2, $f2 - $i2)
+foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 $Fijos = [runspacefactory]::CreateRunspacePool(1, 4); $Fijos.Open()
 if (Test-Path $ArchGeo) { Remove-Item $ArchGeo }
 "1) primera vez: $(Pedir-Geo)"

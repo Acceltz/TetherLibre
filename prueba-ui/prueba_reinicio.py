@@ -6,9 +6,9 @@ ST={'caido':False,'pedidos':[]}
 def manejar(route, request):
     from urllib.parse import urlparse
     u=urlparse(request.url); p=u.path
-    if p in ('/','/app.js','/app.css'):
-        f={'/':'index.html','/app.js':'app.js','/app.css':'app.css'}[p]
-        ct={'/':'text/html; charset=utf-8','/app.js':'text/javascript; charset=utf-8','/app.css':'text/css; charset=utf-8'}[p]
+    if p in ('/','/app.js','/app.css') or p.startswith('/vistas/'):
+        f={'/':'index.html','/app.js':'app.js','/app.css':'app.css'}.get(p, p[1:])
+        ct={'/':'text/html; charset=utf-8','/app.js':'text/javascript; charset=utf-8','/app.css':'text/css; charset=utf-8'}.get(p, 'text/javascript; charset=utf-8')
         return route.fulfill(status=200, body=open(f'{UI}/{f}','rb').read(), headers={'content-type':ct,'content-security-policy':CSP})
     if ST['caido']: return route.abort()
     if request.method=='POST': ST['pedidos'].append(p)

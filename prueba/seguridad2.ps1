@@ -5,14 +5,16 @@ $ini = $src.IndexOf('# ======================= Constantes'); $fin = $src.IndexOf
 Invoke-Expression ($src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent $PSScriptRoot', "'/home/claude/prueba/raiz'"))
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 function Get-NetConnectionProfile { [pscustomobject]@{ Name = 'RedPrueba'; InterfaceAlias = 'Wi-Fi'; IPv4Connectivity = 'Internet'; IPv6Connectivity = 'NoTraffic' } }
 function Evento($t, $m) { if ($t -eq 'seguridad') { $Seg.ultimo = $m } }
 New-Item -ItemType Directory -Force $DirUI, $DirConsumo | Out-Null
 '<html></html>' | Set-Content (Join-Path $DirUI 'index.html'); '' | Set-Content (Join-Path $DirUI 'app.js'); '' | Set-Content (Join-Path $DirUI 'app.css')
-$i2 = $src.IndexOf('$Estaticos = @{'); $f2 = $src.IndexOf('function Responder')
-Invoke-Expression $src.Substring($i2, $f2 - $i2)
+$Estaticos = Leer-Estaticos
 $Token = 'T' * 43; $Verificador = 'V' * 43
 $Ajustes = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @() }
+$ModuloCargando = 'captura'; . /home/claude/kit/TetherLibre/scripts/modulos/captura.ps1; $ModuloCargando = ''
+$ModuloCargando = 'analisis'; . /home/claude/kit/TetherLibre/scripts/modulos/analisis.ps1; $ModuloCargando = ''
 
 function Ctx([string]$metodo, [string]$ruta, [hashtable]$cab = @{}, [string]$cuerpo = '', [string]$ip = '127.0.0.1') {
     $h = New-Object Collections.Specialized.NameValueCollection
@@ -54,6 +56,8 @@ $c = Ctx GET '/api/ping?n=reto-de-prueba-123456' $ok; Atender $c
 Probar 'DNS con valor no booleano' (Ctx POST '/api/dns' @{ Authorization = "Bearer $Token"; 'Content-Type' = 'application/json' } '{"activo":"si"}') 400
 Probar 'Captura con acción inválida' (Ctx POST '/api/captura' @{ Authorization = "Bearer $Token"; 'Content-Type' = 'application/json' } '{"accion":"rm -rf"}') 400
 Probar 'Análisis sin clave' (Ctx GET '/api/analisis?vista=extremos') 401
+Probar 'Análisis con clave' (Ctx GET '/api/analisis?vista=extremos&rango=hoy' $ok) 200
+Probar 'Análisis por POST' (Ctx POST '/api/analisis' @{ Authorization = "Bearer $Token"; 'Content-Type' = 'application/json' } '{}') 404
 for ($i = 0; $i -lt 20; $i++) { Atender (Ctx GET '/api/estado' @{ Authorization = 'Bearer ' + ('Y' * 43) }) }
 Probar 'Clave errada durante el bloqueo' (Ctx GET '/api/estado' @{ Authorization = 'Bearer ' + ('Z' * 43) }) 429
 Probar 'Clave correcta durante el bloqueo (la ventana sigue)' (Ctx GET '/api/estado' $ok) 200

@@ -6,6 +6,7 @@ $bloque = $src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent $PSScrip
 Invoke-Expression $bloque
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 New-Item -ItemType Directory -Force $DirDatos, $DirConsumo, $DirLog, $DirBin | Out-Null
 function Evento($t,$m){ Write-Host "EVENTO $t $m" }
 $Ses.usuario = Aleatorio 12; $Ses.clave = Aleatorio 24; $Ses.api = Aleatorio 32
