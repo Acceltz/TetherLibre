@@ -8,7 +8,6 @@ $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$nu
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 $i = $src.IndexOf("`$CodigoPuente = @'"); $f = $src.IndexOf("'@", $i); $CodigoPuente = $src.Substring($i + 18, $f - $i - 18)
-$i = $src.IndexOf('$PruebaInternet = {'); $f = $src.IndexOf("`nfunction Restaurar-Ahorro", $i); Invoke-Expression $src.Substring($i, $f - $i)
 New-Item -ItemType Directory -Force $DirDatos | Out-Null
 $i = $src.IndexOf('$ProcesosJuego = @{'); $f = $src.IndexOf("`n}", $i); Invoke-Expression $src.Substring($i, $f - $i + 2)
 $Pings = [hashtable]::Synchronized(@{})
@@ -28,7 +27,7 @@ $script:muestras = [Collections.ArrayList]::Synchronized((New-Object Collections
 function Iniciar-Ping($id, $c, $w, $v) { $script:pingA = $c; $Pings[$id] = @{ id = $id; listo = $false; medido = $c[0]; muestras = $script:muestras; ps = 1 } }
 function Parar-Ping($id) { if ($Pings[$id]) { $Pings.Remove($id) } }
 function Muestra([double]$v) { [void]$script:muestras.Add(@{ t = [DateTime]::Now; v = $v }) }
-$PruebaInternet = { param($Prio) $Prio.pruebaOk = $true }
+function Prueba-Internet { param($Prio) $Prio.pruebaOk = $true }
 New-Item -ItemType Directory -Force $DirDiag | Out-Null; Remove-Item -Force -ErrorAction SilentlyContinue $ArchPartidas, $ArchResumenPartidas
 Iniciar-Puente
 $S.desde = (Get-Date).AddMinutes(-5)

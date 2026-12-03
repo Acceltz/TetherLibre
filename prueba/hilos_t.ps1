@@ -234,7 +234,7 @@ foreach ($i in 1..60) { $sw = [Diagnostics.Stopwatch]::StartNew(); $sw2 = New-Ob
 Ver 'no guarda más de 40 cosas' ($Lentos.Count -eq 40)
 $DirDiag = '/home/claude/prueba/hl/diag'; [void][IO.Directory]::CreateDirectory($DirDiag); Escribir-Diagnostico
 $dj = Get-Content (Join-Path $DirDiag 'estado.json') -Raw | ConvertFrom-Json
-Ver 'el diagnóstico trae lentos, del más lento al más rápido' ($dj.revision -eq '10j' -and @($dj.lentos)[0] -like 'paso *: hasta 700 ms, 1 veces*' -and (@($dj.lentos) -match '^GET /api/registro: hasta \d+ ms, 1 veces').Count -eq 1) "$(@($dj.lentos)[0..2] -join ' | ')"
+Ver 'el diagnóstico trae lentos, del más lento al más rápido' ($dj.revision -eq '10k' -and @($dj.lentos)[0] -like 'paso *: hasta 700 ms, 1 veces*' -and (@($dj.lentos) -match '^GET /api/registro: hasta \d+ ms, 1 veces').Count -eq 1) "$(@($dj.lentos)[0..2] -join ' | ')"
 
 $oyente.Stop(); $cli.Dispose()
 "FALLAS: $script:fallas"

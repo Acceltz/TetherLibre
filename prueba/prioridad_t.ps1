@@ -8,7 +8,6 @@ $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$nu
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 $i = $src.IndexOf("`$CodigoPuente = @'"); $f = $src.IndexOf("'@", $i); $CodigoPuente = $src.Substring($i + 18, $f - $i - 18)
-$i = $src.IndexOf('$PruebaInternet = {'); $f = $src.IndexOf("`nfunction Restaurar-Ahorro", $i); Invoke-Expression $src.Substring($i, $f - $i)
 New-Item -ItemType Directory -Force $DirDatos | Out-Null
 $i = $src.IndexOf('$ProcesosJuego = @{'); $f = $src.IndexOf("`n}", $i); Invoke-Expression $src.Substring($i, $f - $i + 2)
 $Pings = [hashtable]::Synchronized(@{})
@@ -28,7 +27,7 @@ $script:muestras = [Collections.ArrayList]::Synchronized((New-Object Collections
 function Iniciar-Ping($id, $c, $w, $v) { $script:pingA = $c; $Pings[$id] = @{ id = $id; listo = $false; medido = $c[0]; muestras = $script:muestras; ps = 1 } }
 function Parar-Ping($id) { if ($Pings[$id]) { $Pings.Remove($id) } }
 function Muestra([double]$v) { [void]$script:muestras.Add(@{ t = [DateTime]::Now; v = $v }) }
-$PruebaInternet = { param($Prio) $Prio.pruebaOk = $true }
+function Prueba-Internet { param($Prio) $Prio.pruebaOk = $true }
 Iniciar-Puente
 "regulador: $([bool]$Prio.puente) puerto $($Prio.puente.Puerto) error '$($Prio.error)'"
 # 1) Sin juego al frente: nada se activa.
@@ -68,7 +67,7 @@ $script:frente = 'chrome.exe'; $E.snap = @(@{ app = 'chrome.exe'; red = 'udp'; i
 $Ajustes.juegos = @('Raro.exe'); $script:frente = ''; $E.snap = @(@{ app = 'Raro.exe'; red = 'udp'; ip = '5.6.7.8'; puerto = '9000' }); "marcado sin estar al frente → $((Detectar-Juego).app)"
 # 8) Si el Ahorro de datos corta la conexión del PC, se apaga y no se repite en la sesión.
 $Prio.visto = Get-Date; $Prio.juego = $null
-$PruebaInternet = { param($Prio) $Prio.pruebaOk = $false; $Prio.pruebaError = 'sin respuesta' }
+function Prueba-Internet { param($Prio) $Prio.pruebaOk = $false; $Prio.pruebaError = 'sin respuesta' }
 Revisar-Prioridad; "ahorro que corta → $($Prio.ahorro) | celular=$script:ahorroCel | aviso: $($script:ev | ? { $_ -match 'cortó' })"
 Desactivar-Prioridad; $script:adb.Clear(); Revisar-Prioridad; "siguiente partida no lo vuelve a encender: adb=$($script:adb.Count)"
 # 9) Configuración de sing-box: dos salidas y rutas.

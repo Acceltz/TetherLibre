@@ -31,7 +31,7 @@ $sueltas = @($modAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.
 Ver 'el módulo solo tiene funciones y Registrar-Modulo' ($sueltas.Count -eq 1 -and $sueltas[0].Extent.Text -like 'Registrar-Modulo*') ''
 Ver 'ya no quedan funciones, guion ni rutas de la captura en el núcleo' (-not ($src -cmatch '\$GuardarCaptura|function (Iniciar|Detener|Revisar|Estado)-Captura|''(GET|POST) /api/captura|Revisar-Captura|capturaError')) ''
 $fin2 = $src.Substring($src.LastIndexOf('} finally {'))
-Ver 'al cerrar, los módulos paran antes que la prioridad y que Detener-Todo' ($fin2.IndexOf("Llamar-Modulos 'parar'") -gt 0 -and $fin2.IndexOf("Llamar-Modulos 'parar'") -lt $fin2.IndexOf('Desactivar-Prioridad') -and $fin2.IndexOf('Desactivar-Prioridad') -lt $fin2.IndexOf('Detener-Todo')) ''
+Ver 'al cerrar, los módulos paran antes que Detener-Todo' ($fin2.IndexOf("Llamar-Modulos 'parar'") -gt 0 -and $fin2.IndexOf("Llamar-Modulos 'parar'") -lt $fin2.IndexOf('Detener-Todo')) ''
 Ver 'el arranque sigue apagando una captura que quedó encendida' ($src.Contains("'captura-activa.txt'; if ((Test-Path `$ca)") -and $src.Contains("[void](Ejecutar `$Pktmon @('stop') 30000)")) ''
 
 # 2) Carga real por el manifiesto

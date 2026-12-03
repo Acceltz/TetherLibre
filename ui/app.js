@@ -978,13 +978,16 @@
     $('jg-prio').replaceChildren(...datosPrio(pr));
     const top = aLista(pr.top);
     $('jg-top').replaceChildren(...(top.length ? top.map((a) => dato(a.app + (a.app === pr.app ? ' (juego)' : ''), '↓ ' + bits(a.d) + ' · ↑ ' + bits(a.u), 'num'))
-      : [h('div', { class: 'tenue' }, 'Ninguna aplicación está usando la red ahora.')]));
+      : [h('div', { class: 'tenue' }, 'prioridad' in est ? 'Ninguna aplicación está usando la red ahora.' : SIN_PRIO)]));
     dibujarPing($('jg-prio-graf'), aLista(pr.serie));
     $('jg-redes').replaceChildren(...datosRedes(est.dosRedes));
   }
+  // Sin el módulo prioridad el estado no trae «prioridad» ni «dosRedes»: se dice en su lugar y sus ajustes quedan apagados.
+  const SIN_PRIO = 'No disponible: la sección de prioridad del juego y dos redes no se cargó; vuelve a instalar la actualización.', SIN_AJ_PRIO = 'No disponible: la sección de prioridad del juego y dos redes no se cargó; vuelve a instalar la actualización. Mientras tanto, «Dos redes» y «Prioridad del juego» se pueden apagar para que todo vaya por el celular sin regulador.';
   // Dos redes: qué red lleva el juego, cuál lo demás y cómo está cada una (retardo HTTP medido cada 3 s en cada salida).
   function datosRedes(r) {
     const dato = (a, b, cls) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b));
+    if (est && !('dosRedes' in est)) return [dato('Estado', SIN_PRIO, 'mal-t')];
     if (!r || !est) return [];
     if (!r.encendida) return [dato('Estado', 'apagado en Ajustes: todo va por el celular', 'tenue')];
     if (est.modo !== 'celular') return [dato('Estado', 'se usa con los datos del celular encendidos', 'tenue')];
@@ -1020,6 +1023,7 @@
   }
   function datosPrio(p) {
     const dato = (a, b, cls) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b));
+    if (est && !('prioridad' in est)) return [dato('Estado', SIN_PRIO, 'mal-t')];
     if (!p || !est) return [];
     const partida = p.partida ? dato('Partida registrada', p.partida.juego + ' · ' + duracion(p.partida.desde) + ' · en diagnostico\\partidas.csv', 'num') : null;
     if (!p.encendida) return [dato('Estado', 'apagada en Ajustes: solo se mide el ping de la partida', 'tenue'), partida].filter(Boolean);
@@ -1839,10 +1843,15 @@
     document.querySelectorAll('#aj-modo input').forEach((x) => { x.checked = x.value === (est.ajustes.modoRedes || 'rapida'); });
     $('aj-prio').setAttribute('aria-checked', est.ajustes.prioridad !== false ? 'true' : 'false');
     $('aj-prio-ahorro').setAttribute('aria-checked', est.ajustes.prioAhorro !== false ? 'true' : 'false');
+    const pMod = 'prioridad' in est;
+    // Dos redes y Prioridad siguen a mano: el túnel del núcleo los usa aunque falte el módulo.
+    ['aj-tope', 'aj-tope-guardar', 'aj-prio-ahorro', 'aj-prio-d', 'aj-prio-u', 'aj-prio-guardar'].forEach((id) => { $(id).disabled = !pMod; });
+    document.querySelectorAll('#aj-modo input').forEach((x) => { x.disabled = !pMod; });
     const pm = est.ajustes.prioManual || {}, cap = est.ajustes.capacidad || {}, jm = aLista(est.ajustes.juegos), pa = est.prioridad && est.prioridad.ahorro;
     if (document.activeElement !== $('aj-prio-d')) $('aj-prio-d').value = pm.d > 0 ? pm.d : '';
     if (document.activeElement !== $('aj-prio-u')) $('aj-prio-u').value = pm.u > 0 ? pm.u : '';
-    $('aj-prio-nota').textContent = (cap.d > 0 ? 'Velocidad máxima vista con el celular: ' + bits(cap.d) + ' de bajada y ' + bits(cap.u) + ' de subida.' : 'Todavía no se ha medido la velocidad del celular.')
+    $('aj-prio-nota').className = pMod ? 'tenue' : 'mal-t';
+    $('aj-prio-nota').textContent = (pMod ? '' : SIN_AJ_PRIO + ' ') + (cap.d > 0 ? 'Velocidad máxima vista con el celular: ' + bits(cap.d) + ' de bajada y ' + bits(cap.u) + ' de subida.' : 'Todavía no se ha medido la velocidad del celular.')
       + (jm.length ? ' Juegos marcados: ' + jm.join(', ') + ' (se quitan con Acciones).' : '');
     $('aj-prio-ahorro-nota').textContent = pa ? 'Última vez: ' + pa + '.' : '';
     $('aj-anclaje').setAttribute('aria-checked', est.ajustes.apagarAnclaje !== false ? 'true' : 'false');
