@@ -14,6 +14,9 @@ $FW = @{}; $script:consultas = 0
 function Get-NetFirewallRule { param($Group, $ErrorAction) $script:consultas++; $l = @($FW.Values | Where-Object { $_.Group -eq $Group }); if (-not $l.Count) { throw 'No hay reglas' }; $l }
 function New-NetFirewallRule { param($Name, $DisplayName, $Group, $Direction, $Program, $Action, $Profile, $RemoteAddress, $ErrorAction) $FW[$Name] = [pscustomobject]@{ Name = $Name; DisplayName = $DisplayName; Group = $Group; Direction = $Direction; Remote = ($RemoteAddress -join ',') } }
 function Remove-NetFirewallRule { param($Name, $ErrorAction) $FW.Remove($Name) }
+# El cortafuegos va en un hilo (Diferir): aquí corre en el acto, con el cortafuegos simulado.
+function Diferir($ctx, $guion, $argumentos, $fin, $dato, $pool) { $script:pools += , $pool; $sal = @{}; & $guion $sal @argumentos; if ($fin) { & $fin $ctx $sal $dato } }
+$script:pools = @()
 function Evento($t, $m) { "EVENTO $t $m" | Write-Host }
 function Ruta-App($a, $r) { return "C:\Programas\$a" }
 function Clash($m, $r) { "CLASH $m $r" | Write-Host }

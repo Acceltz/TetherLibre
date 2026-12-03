@@ -8,6 +8,7 @@ foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Languag
 foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 $E.tablaPuertosT = [datetime]::MinValue
 function Ejecutar($a,$b,$c) { @{ codigo = 0; texto = "`r`nConexiones activas`r`n`r`n  Proto  Dirección local          Dirección remota        Estado           PID`r`n  TCP    172.19.0.1:50001       142.250.1.4:443        ESTABLECIDO     $PID`r`n  TCP    [::]:135               [::]:0                  ESCUCHANDO      1184`r`n  UDP    0.0.0.0:6881           *:*                                    $PID`r`n" } }
+$x = Tabla-Puertos; $E.tablaPuertos = $x.t; $E.nombresPid = $x.n; $E.tablaPuertosT = (Get-Date).AddSeconds(15)
 "udp 6881 -> " + ((Dueno-Puerto 'udp' '6881') -join ' | ')
 "tcp 50001 -> " + ((Dueno-Puerto 'tcp' '50001') -join ' | ')
 "tcp 135 -> " + ((Dueno-Puerto 'tcp' '135') -join ' | ')

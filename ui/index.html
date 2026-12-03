@@ -34,7 +34,7 @@
       <button class="btn cta" id="btn-conectar" disabled>Usar datos del celular</button>
     </div>
   </header>
-  <div class="aviso" id="aviso" role="alert" hidden><span id="aviso-texto"></span><button class="btn mini" id="aviso-ver" hidden>Ver y actuar</button><button class="aviso-cerrar" id="aviso-cerrar" aria-label="Cerrar aviso" title="Cerrar">×</button></div>
+  <div class="aviso" id="aviso" role="alert" hidden><span id="aviso-texto"></span><button class="btn mini" id="aviso-seguro" hidden title="Marcar como seguro: no vuelve a avisar">Es seguro</button><button class="btn mini" id="aviso-ver" hidden>Ver y actuar</button><button class="aviso-cerrar" id="aviso-cerrar" aria-label="Cerrar aviso" title="Cerrar">×</button></div>
   <div class="seg subnav" id="subnav" role="tablist" hidden></div>
   <div class="actualiza" id="actualiza" role="status" hidden><span id="actualiza-texto">Hay una versión nueva del motor de TetherLibre.</span><button class="btn mini" id="actualiza-btn">Reiniciar ahora</button></div>
 
@@ -351,6 +351,10 @@
           <thead><tr><th>Programa</th><th>Ubicación</th><th>Firma</th><th>Editor</th><th class="num">Consumo</th><th>Estado</th><th></th></tr></thead>
           <tbody id="x-rev-programas"></tbody>
         </table></div>
+      </div>
+      <div class="c12" id="x-seg-caja" hidden>
+        <div class="graf-cab"><h2>Marcados como seguros</h2></div>
+        <div id="x-rev-seguros"></div>
       </div>
     </div>
   </section>

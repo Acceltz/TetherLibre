@@ -110,23 +110,39 @@ function Revisor-Seguridad {
     $Rev.resultado = $res
 }
 function Revision-Actual {
-    # El resultado de la última revisión con lo que el usuario bloqueó después: esos hallazgos pasan a «bloqueado» y dejan
-    # de contar como riesgo, sin esperar a la próxima revisión.
+    # El resultado de la última revisión con lo que el usuario bloqueó o marcó como seguro después: esos hallazgos pasan a
+    # «bloqueado» o «seguro» y dejan de contar, sin esperar a la próxima revisión.
     $rr = $Revision.resultado
     if (-not $rr) { return $null }
-    $copia = { param($o, [bool]$b) $c = [ordered]@{}; foreach ($k in @($o.Keys)) { $c[$k] = $o[$k] }; if ($b) { $c.nivel = 'bloqueado' }; $c }
-    $dest = @($rr.destinos | ForEach-Object { & $copia $_ (Destino-Bloqueado ([string]$_.destino) '') })
-    $sen = @($rr.senales | ForEach-Object { $m = [regex]::Match([string]$_.destino, '^(.*) \((.+):(\d+)\)$'); & $copia $_ (Destino-Bloqueado $m.Groups[1].Value $m.Groups[2].Value) })
-    $prog = @($rr.programas | ForEach-Object { & $copia $_ ($_.nivel -ne 'normal' -and (Bloqueo-Activo "programa|$($_.ruta)")) })
-    $nb = @(@($dest) + @($sen) + @($prog) | Where-Object { $_.nivel -eq 'bloqueado' }).Count
-    if (-not $nb) { return $rr }
+    $seg = $Revision.seguros; if (-not $seg) { $seg = @{} }
+    $copia = { param($o, [string]$n) $c = [ordered]@{}; foreach ($k in @($o.Keys)) { $c[$k] = $o[$k] }; if ($n) { $c.nivel = $n }; $c }
+    $marca = { param([bool]$b, [string]$clave) if ($b) { 'bloqueado' } elseif ($seg.ContainsKey($clave.ToLower())) { 'seguro' } else { '' } }
+    $dest = @($rr.destinos | ForEach-Object { & $copia $_ (& $marca (Destino-Bloqueado ([string]$_.destino) '') "destino|$($_.destino)") })
+    $sen = @($rr.senales | ForEach-Object { $m = [regex]::Match([string]$_.destino, '^(.*) \((.+):(\d+)\)$'); & $copia $_ (& $marca (Destino-Bloqueado $m.Groups[1].Value $m.Groups[2].Value) "senal|$($_.app)|$($_.destino)") })
+    $prog = @($rr.programas | ForEach-Object { & $copia $_ $(if ($_.nivel -ne 'normal') { & $marca (Bloqueo-Activo "programa|$($_.ruta)") "programa|$($_.ruta)" } else { '' }) })
+    $todo = @(@($dest) + @($sen) + @($prog))
+    $nb = @($todo | Where-Object { $_.nivel -eq 'bloqueado' }).Count; $ns = @($todo | Where-Object { $_.nivel -eq 'seguro' }).Count
+    if (-not $nb -and -not $ns) { return $rr }
     $r = [ordered]@{}; foreach ($k in @($rr.Keys)) { $r[$k] = $rr[$k] }
     $r.destinos = $dest; $r.senales = $sen; $r.programas = $prog
     $nr = @(@($dest) + @($prog) | Where-Object { $_.nivel -eq 'riesgo' }).Count
-    $nv = @($sen | Where-Object { $_.nivel -ne 'bloqueado' }).Count + @($prog | Where-Object { $_.nivel -eq 'revisar' }).Count
-    $r.resumen = if ($nr) { "$nr hallazgos de riesgo y $nv para revisar ($nb ya bloqueados)." } elseif ($nv) { "$nb hallazgos ya bloqueados. $nv puntos para revisar." } else { "$nb hallazgos ya bloqueados: no queda nada pendiente." }
+    $nv = @($sen | Where-Object { $_.nivel -eq 'revisar' }).Count + @($prog | Where-Object { $_.nivel -eq 'revisar' }).Count
+    $hechos = @(@(if ($nb) { "$nb ya bloqueados" }) + @(if ($ns) { "$ns marcados como seguros" })) -join ' y '
+    $r.resumen = if ($nr) { "$nr hallazgos de riesgo y $nv para revisar ($hechos)." } elseif ($nv) { "$($hechos -replace '^(\d+)', '$1 hallazgos'). $nv puntos para revisar." } else { "$($hechos -replace '^(\d+)', '$1 hallazgos'): no queda nada pendiente." }
     if ([string]$rr.resumen -match 'No se pudieron bajar') { $r.resumen += ' No se pudieron bajar las listas de malware: los destinos no se compararon.' }
     return $r
+}
+function Clave-Segura([string]$k) { return $k.Length -le 600 -and $k -cmatch '^(destino|programa|senal)\|.' }
+function Marcar-Seguro([string]$clave, [bool]$si) {
+    # Un hallazgo marcado como seguro deja de contar en la revisión y su destino ya no avisa; se guarda en seguros.json.
+    $clave = $clave.ToLower()
+    if (-not (Clave-Segura $clave)) { throw 'hallazgo no válido' }
+    if ($si) {
+        if (-not $Revision.seguros.ContainsKey($clave) -and $Revision.seguros.Count -ge 2000) { throw 'ya hay 2000 hallazgos marcados como seguros' }
+        $Revision.seguros[$clave] = (Get-Date).ToString('yyyy-MM-dd')
+    } else { $Revision.seguros.Remove($clave) }
+    Escribir-Texto (Join-Path $DirDatos 'seguros.json') (ConvertTo-Json -Compress -InputObject $Revision.seguros)
+    Evento 'info' $(if ($si) { "Marcado como seguro: $($clave -replace '^\w+\|', '')" } else { "Ya no se trata como seguro: $($clave -replace '^\w+\|', '')" })
 }
 function Vigilar-Red {
     # Cada minuto: todas las conexiones del PC (también las entrantes y las que no pasan por el túnel), la puerta de enlace y
@@ -175,8 +191,14 @@ function Revisar-Revision {
 
 Registrar-Modulo @{
     rutas = @{
-        'GET /api/seguridad' = { param($ctx, $q, $cuerpo) Json $ctx ([ordered]@{ estado = $(if ($Revision.hilo) { 'revisando' } else { $Revision.estado }); resultado = (Revision-Actual) }) }
-        'POST /api/seguridad' = { param($ctx, $q, $cuerpo) Pedir-Revision; Json $ctx @{ ok = $true } }
+        'GET /api/seguridad' = { param($ctx, $q, $cuerpo) Json $ctx ([ordered]@{ estado = $(if ($Revision.hilo) { 'revisando' } else { $Revision.estado }); resultado = (Revision-Actual); seguros = [object[]]@($Revision.seguros.Keys | Sort-Object) }) }
+        'POST /api/seguridad' = { param($ctx, $q, $cuerpo)
+            # Con «seguro» marca o desmarca un hallazgo; sin él, pide una revisión.
+            if ($null -ne $cuerpo.seguro) {
+                if ($cuerpo.si -isnot [bool]) { Json $ctx @{ error = '«si» debe ser verdadero o falso' } 400; return }
+                try { Marcar-Seguro ([string]$cuerpo.seguro) $cuerpo.si; Json $ctx @{ ok = $true } } catch { Json $ctx @{ error = $_.Exception.Message } 400 }; return
+            }
+            Pedir-Revision; Json $ctx @{ ok = $true } }
     }
     # Se miran cada segundo; Revisar-Revision solo trabaja al terminar el hilo o cada 6 horas, y Vigilar-Red cada minuto.
     tareas = @(
@@ -184,4 +206,5 @@ Registrar-Modulo @{
         @{ cada = 1; hacer = { $cronS = [Diagnostics.Stopwatch]::StartNew(); Vigilar-Red; Cronometrar 'Vigilar-Red' $cronS } }
     )
     estado = { [ordered]@{ vigilancia = $E.vigilancia } }
+    iniciar = { $x = A-Tabla (Leer-Json (Join-Path $DirDatos 'seguros.json')); if ($x -is [hashtable]) { foreach ($k in @($x.Keys)) { if ($Revision.seguros.Count -lt 2000 -and (Clave-Segura $k.ToLower())) { $Revision.seguros[$k.ToLower()] = [string]$x[$k] } } } }
 }

@@ -19,6 +19,9 @@ $FW = @{}; $script:consultas = 0
 function Get-NetFirewallRule { param($Group, $ErrorAction) $script:consultas++; $l = @($FW.Values | Where-Object { $_.Group -eq $Group }); if (-not $l.Count) { throw 'No hay reglas' }; $l }
 function New-NetFirewallRule { param($Name, $DisplayName, $Group, $Direction, $Program, $Action, $Profile, $RemoteAddress, $ErrorAction) $FW[$Name] = [pscustomobject]@{ Name = $Name; Group = $Group; Direction = $Direction; Remote = ($RemoteAddress -join ',') } }
 function Remove-NetFirewallRule { param($Name, $ErrorAction) $FW.Remove($Name) }
+# El cortafuegos va en un hilo (Diferir): aquí corre en el acto, con el cortafuegos simulado.
+function Diferir($ctx, $guion, $argumentos, $fin, $dato, $pool) { $script:pools += , $pool; $sal = @{}; & $guion $sal @argumentos; if ($fin) { & $fin $ctx $sal $dato } }
+$script:pools = @()
 function Ruta-App($a, $r) { return "C:\Programas\$a" }
 function Clash($m, $r) { }
 New-Item -ItemType Directory -Force $DirDatos, $DirConsumo, (Join-Path $R 'scripts/modulos') | Out-Null
@@ -31,7 +34,8 @@ $llamadas = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.Comman
 Ver 'el núcleo no llama funciones del módulo' (@($delMod | Where-Object { $llamadas -contains $_ }).Count -eq 0) ''
 $definidas = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
 Ver 'el módulo no repite funciones del núcleo' (@($delMod | Where-Object { $definidas -contains $_ }).Count -eq 0) ''
-Ver 'el módulo trae solo Aplicar-Torrents' (($delMod -join ',') -eq 'Aplicar-Torrents') ($delMod -join ',')
+Ver 'el módulo trae Aplicar-Torrents y su hilo Hilo-Torrents' (($delMod -join ',') -eq 'Aplicar-Torrents,Hilo-Torrents') ($delMod -join ',')
+Ver 'el cortafuegos de los torrents va en el hilo del cortafuegos ($HiloFw)' ([IO.File]::ReadAllText($archivo) -cmatch 'Diferir \$null \$\{function:Hilo-Torrents\}[\s\S]*\} \$HiloFw\r?\n\}') ''
 $sueltas = @($modAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
 Ver 'el módulo solo tiene funciones y Registrar-Modulo' ($sueltas.Count -eq 1 -and $sueltas[0].Extent.Text -like 'Registrar-Modulo*') ''
 Ver 'el núcleo ya no aplica reglas ni pone «torrent» en el estado' (-not ($src -cmatch 'Aplicar-Torrents|torrent = \$E\.torrent|GrupoTorrent;')) ''

@@ -5,7 +5,7 @@ function Aplicar-Torrents([bool]$forzar) {
     if (-not $forzar -and $E.torrentT -and (Get-Date) -lt $E.torrentT) { return }
     $E.torrentT = (Get-Date).AddMinutes(2)
     Asegurar-Dia
-    $tc = $Ajustes.torrent; $progs = @(Programas-Torrent); $err = ''
+    $tc = $Ajustes.torrent; $progs = @(Programas-Torrent)
     $usado = 0.0; foreach ($k in $progs) { $x = $Datos.dia.apps[$k]; if ($x) { $usado += [double]$x.u + [double]$x.d } }
     $mb = [math]::Round($usado / 1048576, 1); $tope = [double]$tc.limite -gt 0 -and $mb -ge [double]$tc.limite
     if ($tope -and $E.torrentAviso -ne [string]$Datos.dia.fecha) {
@@ -31,16 +31,27 @@ function Aplicar-Torrents([bool]$forzar) {
     }
     # El cortafuegos solo se consulta si hay algo encendido o pueden quedar reglas de antes (la consulta tarda).
     if (-not $quiero.Count -and $E.torrentReglas -eq $false) { $E.torrent = [ordered]@{ programas = [object[]]$progs; reglas = 0; mb = $mb; tope = $false; error = '' }; return }
-    $hay = @{}; try { foreach ($r in @(Get-NetFirewallRule -Group $GrupoTorrent -ErrorAction Stop)) { $hay[[string]$r.Name] = 1 } } catch { }
+    # El cortafuegos tarda (más de un segundo): las reglas se ponen y se quitan en su hilo ($HiloFw, en el orden pedido) y
+    # el resultado se anota al terminar. Mientras tanto no se sabe si quedan reglas: la próxima vuelta no se salta el cortafuegos.
+    $E.torrentReglas = $null
+    Diferir $null ${function:Hilo-Torrents} @($quiero, $GrupoTorrent) {
+        param($ctx, $sal, $x)
+        $err = [string]$sal.error
+        if ($err -and $err -ne $E.torrentError) { Evento 'error' "Cortafuegos (torrents): $err" }
+        $E.torrent = [ordered]@{ programas = $x.programas; reglas = $x.reglas; mb = $x.mb; tope = $x.tope; error = $err }; $E.torrentError = $err; $E.torrentReglas = [bool]$x.reglas
+    } @{ programas = [object[]]$progs; reglas = $quiero.Count; mb = $mb; tope = $tope } $HiloFw
+}
+function Hilo-Torrents($sal, $quiero, [string]$grupo) {
+    $err = ''
+    $hay = @{}; try { foreach ($r in @(Get-NetFirewallRule -Group $grupo -ErrorAction Stop)) { $hay[[string]$r.Name] = 1 } } catch { }
     foreach ($n in @($hay.Keys)) { if (-not $quiero.Contains($n)) { try { Remove-NetFirewallRule -Name $n -ErrorAction Stop } catch { $err = $_.Exception.Message } } }
     foreach ($n in @($quiero.Keys)) {
         if ($hay.ContainsKey($n)) { continue }
-        $q = $quiero[$n]; $p = @{ Name = $n; DisplayName = "TetherLibre · $($q.texto)"; Group = $GrupoTorrent; Direction = $q.dir; Program = $q.ruta; Action = 'Block'; Profile = 'Any'; ErrorAction = 'Stop' }
+        $q = $quiero[$n]; $p = @{ Name = $n; DisplayName = "TetherLibre · $($q.texto)"; Group = $grupo; Direction = $q.dir; Program = $q.ruta; Action = 'Block'; Profile = 'Any'; ErrorAction = 'Stop' }
         if ($q.remoto) { $p.RemoteAddress = $q.remoto }
         try { New-NetFirewallRule @p | Out-Null } catch { $err = $_.Exception.Message }
     }
-    if ($err -and $err -ne $E.torrentError) { Evento 'error' "Cortafuegos (torrents): $err" }
-    $E.torrent = [ordered]@{ programas = [object[]]$progs; reglas = $quiero.Count; mb = $mb; tope = $tope; error = $err }; $E.torrentError = $err; $E.torrentReglas = [bool]$quiero.Count
+    $sal.error = $err
 }
 
 Registrar-Modulo @{

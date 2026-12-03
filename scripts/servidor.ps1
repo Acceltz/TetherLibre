@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.2'
-$RevServidor = '10l'
+$RevServidor = '10m'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -93,7 +93,7 @@ $Eventos = New-Object Collections.ArrayList
 $RegHist = New-Object Collections.ArrayList
 $MaxRegHist = 30000
 $CacheHuellas = @{}
-$Revision = [hashtable]::Synchronized(@{ resultado = $null; hilo = $null; estado = 'sin revisar'; prox = (Get-Date).AddSeconds(90); malIp = @{}; malDom = @{}; malRed = @{} })
+$Revision = [hashtable]::Synchronized(@{ resultado = $null; hilo = $null; estado = 'sin revisar'; prox = (Get-Date).AddSeconds(90); malIp = @{}; malDom = @{}; malRed = @{}; seguros = @{} })
 $Protegidos = @('system', 'idle', 'registry', 'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'lsaiso', 'svchost', 'explorer', 'dwm', 'fontdrvhost', 'sing-box',
     'powershell', 'pwsh', 'tetherlibre', 'adb', 'msedgewebview2', 'msmpeng', 'conhost', 'sihost', 'taskhostw', 'ctfmon', 'searchhost', 'startmenuexperiencehost', 'runtimebroker', 'spoolsv')
 # Puertos conocidos: qué son y qué conviene hacer. Lo que no está aquí se muestra sin descripción.
@@ -912,22 +912,39 @@ function Datos-App([string]$p) {
 }
 
 function Pid-Puerto([string]$red, [string]$puerto) {
-    # PID dueño de un puerto local; si no está en la tabla y tiene más de 2 s, se vuelve a leer.
+    # PID dueño de un puerto local; si no está en la tabla y tiene más de 2 s, se pide releerla.
     $k = "$red|$puerto"
-    if (-not $E.tablaPuertos.ContainsKey($k) -and ((Get-Date) -gt $E.tablaPuertosT.AddSeconds(-13))) { $E.tablaPuertosT = [datetime]::MinValue }
+    if (-not $E.tablaPuertos.ContainsKey($k) -and $E.tablaPuertosT -ne [datetime]::MinValue -and ((Get-Date) -gt $E.tablaPuertosT.AddSeconds(-13))) { $E.tablaPuertosT = [datetime]::MinValue }
     [void](Dueno-Puerto $red $puerto)
     return $E.tablaPuertos[$k]
 }
+function Tabla-Puertos {
+    # Dueño de cada puerto local según Windows (netstat) y nombre y ruta de cada proceso.
+    $t = @{}
+    $r = Ejecutar (Join-Path $env:SystemRoot 'System32\NETSTAT.EXE') @('-ano') 6000
+    foreach ($l in ($r.texto -split "`r?`n")) {
+        if ($l -match '^\s*(TCP|UDP)\s+\S*:(\d+)\s+\S+\s+(?:\S+\s+)?(\d+)\s*$') { $t["$($Matches[1].ToLower())|$($Matches[2])"] = [int]$Matches[3] }
+    }
+    $n = @{}; foreach ($p in Get-Process) { $n[[int]$p.Id] = @(($p.ProcessName + '.exe'), [string]$p.Path) }
+    return @{ t = $t; n = $n }
+}
+function Leer-Puertos($sal, [string]$Defs) {
+    . ([scriptblock]::Create($Defs))
+    try { $sal.res = Tabla-Puertos } catch { $sal.error = $_.Exception.Message }
+}
 function Dueno-Puerto([string]$red, [string]$puerto) {
     # Respaldo cuando sing-box no supo qué programa abrió la conexión: dueño del puerto local según Windows (netstat).
-    if ((Get-Date) -gt $E.tablaPuertosT) {
-        $t = @{}
-        $r = Ejecutar (Join-Path $env:SystemRoot 'System32\NETSTAT.EXE') @('-ano') 6000
-        foreach ($l in ($r.texto -split "`r?`n")) {
-            if ($l -match '^\s*(TCP|UDP)\s+\S*:(\d+)\s+\S+\s+(?:\S+\s+)?(\d+)\s*$') { $t["$($Matches[1].ToLower())|$($Matches[2])"] = [int]$Matches[3] }
+    # Leer la tabla tarda (al arrancar, segundos): se relee en un hilo y mientras tanto se responde con la última.
+    if ((Get-Date) -gt $E.tablaPuertosT -and -not $E.leyendoPuertos) {
+        $E.leyendoPuertos = $true
+        try {
+        Diferir $null ${function:Leer-Puertos} @(, (Defs @('Citar', 'Ejecutar', 'Tabla-Puertos'))) {
+            param($ctx, $sal)
+            $E.leyendoPuertos = $false
+            if ($sal.res) { $E.tablaPuertos = $sal.res.t; $E.nombresPid = $sal.res.n }
+            $E.tablaPuertosT = (Get-Date).AddSeconds(15)
         }
-        $n = @{}; foreach ($p in Get-Process) { $n[[int]$p.Id] = @(($p.ProcessName + '.exe'), [string]$p.Path) }
-        $E.tablaPuertos = $t; $E.nombresPid = $n; $E.tablaPuertosT = (Get-Date).AddSeconds(15)
+        } catch { $E.leyendoPuertos = $false; throw }
     }
     $pid0 = $E.tablaPuertos["$red|$puerto"]
     if ($pid0 -and $pid0 -gt 4 -and $E.nombresPid[$pid0]) { return $E.nombresPid[$pid0] }
@@ -957,6 +974,8 @@ function Medir {
         if ($nombre -eq 'powershell.exe') {
             $ap = $E.connApp[$id]
             if (-not $ap) { try { if ((Pid-Puerto $red ([string]$c.metadata.sourcePort)) -eq $PID) { $ap = @('TetherLibre (motor)', $ruta) } } catch { } }
+            # Mientras se relee la tabla de puertos no se sabe si es el motor: la conexión se cuenta entera en la vuelta siguiente.
+            if (-not $ap -and $E.leyendoPuertos) { $ps[0] -= $dd; $ps[1] -= $du; if ($prev) { $nuevo[$id] = $prev }; $su += $du; $sd += $dd; continue }
             if ($ap) { $nombre = $ap[0]; $appNuevo[$id] = $ap }
         }
         if (-not $c.metadata.processPath) {
@@ -1316,11 +1335,14 @@ function Lista-Hosts([string]$rango = 'hoy', [string]$app = '') {
 }
 
 # ======================= Acciones =======================
-function Alerta([string]$tipo, [string]$msg, [string]$ir = '') {
-    # Evento que además se avisa en el panel y junto al reloj; $ir es la sección del panel donde se puede actuar.
+function Alerta([string]$tipo, [string]$msg, [string]$ir = '', [string]$seguro = '') {
+    # Evento que además se avisa en el panel y junto al reloj; $ir es la sección del panel donde se puede actuar y $seguro,
+    # la clave con que el aviso se puede marcar como seguro.
     Evento $tipo $msg
     $E.alertaId++
-    [void]$E.alertas.Add([ordered]@{ id = $E.alertaId; t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); msg = $msg; tipo = $tipo; ir = $ir })
+    $a = [ordered]@{ id = $E.alertaId; t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); msg = $msg; tipo = $tipo; ir = $ir }
+    if ($seguro) { $a.seguro = $seguro }
+    [void]$E.alertas.Add($a)
     while ($E.alertas.Count -gt 20) { $E.alertas.RemoveAt(0) }
 }
 function Cargar-AppsConocidas {
@@ -2026,15 +2048,17 @@ function Revisar-Destino([string]$app, [string]$host0, [string]$ip) {
         $b = ([Net.IPAddress]$ip).GetAddressBytes(); $nn = [long]$b[0] * 16777216 + [long]$b[1] * 65536 + [long]$b[2] * 256 + [long]$b[3]
         foreach ($r in @($Revision.malRed[[int]$b[0]])) { if ($r -and $nn -ge $r[0] -and $nn -le $r[1]) { $hit = $r[2]; break } }
     }
-    if ($hit) { $dest = if ($host0 -and $host0 -ne $ip) { "$host0 ($ip)" } else { $ip } }
+    if ($hit) { $dest = if ($host0 -and $host0 -ne $ip) { "$host0 ($ip)" } else { $ip }; $clave = "destino|$ip" } else { $clave = "destino|$(([string]$host0).ToLower())" }
     if (-not $hit -and $host0 -and $host0 -match '[a-zA-Z]') {
         $x = $host0.ToLower()
         while ($x -and -not $hit) { if ($Revision.malDom.ContainsKey($x)) { $hit = $Revision.malDom[$x] }; $i = $x.IndexOf('.'); if ($i -lt 0) { break }; $x = $x.Substring($i + 1); if ($x.IndexOf('.') -lt 0) { break } }
     }
     if (-not $hit) { return }
+    # Lo que el usuario marcó como seguro (la IP o el dominio) ya no avisa.
+    if ($Revision.seguros -and ($Revision.seguros.ContainsKey($clave) -or ($host0 -and $Revision.seguros.ContainsKey("destino|$(([string]$host0).ToLower())")))) { return }
     $k = "$app|$dest"; if ($E.malVistos.ContainsKey($k)) { return }
     $E.malVistos[$k] = Get-Date
-    Alerta 'seguridad' "Posible malware: $app se conectó a $dest, que aparece en $hit. Tócalo para cortarlo o bloquearlo." "conexiones?app=$([uri]::EscapeDataString($app))"
+    Alerta 'seguridad' "Posible malware: $app se conectó a $dest, que aparece en $hit. Tócalo para cortarlo o bloquearlo." "conexiones?app=$([uri]::EscapeDataString($app))" $clave
 }
 
 function Iniciar-Hilo($script, [object[]]$argumentos, $pool = $Fijos) {
@@ -2555,6 +2579,11 @@ function Estado-Inicio {
     return [ordered]@{ activo = [bool]($t -or $reg); modo = $(if ($t) { 'tarea' } elseif ($reg) { 'registro' } else { '' }); ruta = $ruta
         esta = ($ruta -and [string]::Equals($ruta, $ExeApp, [StringComparison]::OrdinalIgnoreCase)); blindada = ($Seg.carpeta -eq 'blindada') }
 }
+function Leer-Inicio($sal, [string]$Defs, [string]$NombreTarea, [string]$ExeApp, $Seg) {
+    # Get-ScheduledTask tarda hasta un segundo: Revisar-Archivos lo lee en un hilo.
+    . ([scriptblock]::Create($Defs))
+    try { $sal.res = Estado-Inicio } catch { $sal.error = $_.Exception.Message }
+}
 function Cambiar-Inicio([bool]$activo) {
     try { Unregister-ScheduledTask -TaskName $NombreTarea -Confirm:$false -ErrorAction Stop } catch { }
     try { Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $NombreTarea -ErrorAction Stop } catch { }
@@ -2735,7 +2764,11 @@ function Revisar-Archivos {
         try { $nueva = Leer-Estaticos; if ($nueva.ContainsKey('/')) { $script:Estaticos = $nueva; $E.marcaUI = $ui; Evento 'info' 'Se cargó una versión nueva de la interfaz' } } catch { }
     }
     try { $rv = Revisar-Pendientes; $E.pendientes = @($rv.lista); $E.actError = $rv.error } catch { $E.pendientes = @(); $E.actError = "no se pudo revisar ($($_.Exception.Message))." }
-    if (-not $E.inicioT -or ((Get-Date) - $E.inicioT).TotalSeconds -gt 30) { try { $E.inicio = Estado-Inicio } catch { }; $E.inicioT = Get-Date }
+    if (-not $E.inicioT -or ((Get-Date) - $E.inicioT).TotalSeconds -gt 30) {
+        # Si mientras tanto se cambió el inicio en Ajustes (otra hora en inicioT), gana lo de Ajustes.
+        $E.inicioT = Get-Date
+        Diferir $null ${function:Leer-Inicio} @((Defs @('Estado-Inicio')), $NombreTarea, $ExeApp, @{ carpeta = $Seg.carpeta }) { param($ctx, $sal, $t) if (-not $sal.error -and $t -eq $E.inicioT) { $E.inicio = $sal.res } } $E.inicioT
+    }
     if (-not $E.motorNuevo -and (Marca-Motor) -ne $E.marcaMotor) { $E.motorNuevo = $true; Evento 'info' 'Hay una versión nueva del motor: se aplica al reiniciarlo' }
 }
 function Guardar-Reinicio { Escribir-Texto (Join-Path $DirDatos 'reinicio.json') (ConvertTo-Json -Compress -InputObject @{ quiere = [bool]$S.quiere; reabrir = [bool]$E.reabrir; t = (Get-Date).ToString('o') }) }
@@ -3056,7 +3089,9 @@ try {
     $ei = Estado-Inicio
     if ($ei.activo -and (($ei.ruta -and -not (Test-Path -LiteralPath $ei.ruta)) -or ($ei.esta -and $ei.modo -eq 'tarea' -and $Seg.carpeta -ne 'blindada'))) {
         Cambiar-Inicio $false; Evento 'seguridad' 'Se quitó el inicio con Windows: apuntaba a un programa que ya no está o a una carpeta sin blindar. Vuelve a activarlo en Ajustes.'
+        $ei = Estado-Inicio
     }
+    $E.inicio = $ei; $E.inicioT = Get-Date
 } catch { }
 try { $ca = Join-Path $DirDatos 'captura-activa.txt'; if ((Test-Path $ca) -and ([IO.File]::ReadAllText($ca).Trim() -eq '1')) { [void](Ejecutar $Pktmon @('stop') 30000); Escribir-Texto (Join-Path $DirDatos 'captura-activa.txt') '0'; Evento 'info' 'Se detuvo una captura que había quedado encendida' } } catch { }
 try {

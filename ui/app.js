@@ -88,7 +88,9 @@
     return j;
   }
   let avisoIr = '';
-  function aviso(texto, ir) { $('aviso-texto').textContent = texto || ''; $('aviso').hidden = !texto; avisoIr = texto && ir ? ir : ''; $('aviso-ver').hidden = !avisoIr; }
+  let avisoSeguro = '';
+  function aviso(texto, ir, seguro) { $('aviso-texto').textContent = texto || ''; $('aviso').hidden = !texto; avisoIr = texto && ir ? ir : ''; $('aviso-ver').hidden = !avisoIr; avisoSeguro = texto && seguro ? seguro : ''; $('aviso-seguro').hidden = !avisoSeguro; }
+  $('aviso-seguro').addEventListener('click', () => marcarSeguro(avisoSeguro, true));
   $('aviso-ver').addEventListener('click', () => { const d = avisoIr; aviso(''); navegar(d); });
   $('aviso-cerrar').addEventListener('click', () => aviso(''));
 
@@ -935,7 +937,7 @@
     const nuevas = l.filter((a) => a.id > ultAlerta);
     if (!nuevas.length) return;
     const mostrar = nuevas.filter((a) => !modoJuego || importante(a)), ult = mostrar[mostrar.length - 1];
-    if (ult) aviso(ult.msg, ult.ir);
+    if (ult) aviso(ult.msg, ult.ir, ult.seguro);
     mostrar.forEach((a) => avisarVentana('notificar:' + (a.ir || '') + '|' + a.msg));
     ultAlerta = max; sessionStorage.setItem('tl-alerta', String(max));
   }
@@ -1754,13 +1756,23 @@
   $('j-host').addEventListener('keydown', (e) => { if (e.key === 'Enter') medirHost(); });
 
   // ---------- Exposición ----------
-  const NIVEL = { normal: ['normal', 'ok'], revisar: ['revisar', 'pir'], riesgo: ['riesgo', 'mal'], bloqueado: ['bloqueado', 'ok'] };
+  const NIVEL = { normal: ['normal', 'ok'], revisar: ['revisar', 'pir'], riesgo: ['riesgo', 'mal'], bloqueado: ['bloqueado', 'ok'], seguro: ['seguro', 'ok'] };
   const etqNivel = (n) => { const x = NIVEL[n] || [n, '']; return h('span', { class: 'etq ' + x[1] }, x[0]); };
   let revDatos = null;
   // Sin el módulo seguridad /api/seguridad no existe: la revisión queda «no disponible» y el resto de la vista sigue.
   const SIN_REV = 'No disponible: la revisión de seguridad no se cargó; vuelve a instalar la actualización.';
   const apiRev = () => api('seguridad').catch((e) => { if (e.message === 'no existe') return { estado: 'sin módulo' }; throw e; });
   $('x-rev-todos').addEventListener('change', () => pintarRev(revDatos));
+  // Marcar un hallazgo como seguro: deja de contar en la revisión y su destino ya no avisa. «Deshacer» lo devuelve.
+  async function marcarSeguro(clave, si) {
+    try {
+      await api('seguridad', { seguro: clave, si });
+      aviso(si ? 'Marcado como seguro: deja de contar en la revisión y no vuelve a avisar.' : 'Se quitó la marca de seguro.');
+      const d = await apiRev(); pintarRev(d); pintarRevPanel(d);
+    } catch (e) { aviso(e.message === 'no existe' ? SIN_REV : e.message); }
+  }
+  const btnSeguro = (clave, nivel) => nivel === 'seguro' ? h('button', { class: 'btn mini', title: 'Quitar la marca de seguro', on: { click: () => marcarSeguro(clave, false) } }, 'Deshacer')
+    : nivel === 'riesgo' || nivel === 'revisar' ? h('button', { class: 'btn mini', title: 'Marcar como seguro: deja de contar en la revisión y no vuelve a avisar', on: { click: () => marcarSeguro(clave, true) } }, 'Es seguro') : null;
   async function revisarAhora() {
     try { await api('seguridad', {}); $('x-rev-resumen').textContent = $('p-rev-resumen').textContent = 'Revisando… (baja las listas de malware y revisa la firma de cada programa; tarda un minuto)'; $('p-rev-revisar').disabled = true; }
     catch (e) { aviso(e.message === 'no existe' ? SIN_REV : e.message); }
@@ -1783,9 +1795,13 @@
       fila('Hallazgos', n('riesgo') + ' de riesgo · ' + n('revisar') + ' para revisar', n('riesgo') ? 'mal-t' : n('revisar') ? 'medio-t' : 'ok-t'),
       fila('Revisado', fechaCorta(r.t) + ' · ' + r.periodo));
   }
+  // Lo marcado como seguro, también lo que se marcó desde un aviso y no está en la revisión: cada uno con «Deshacer».
+  const nombreSeguro = (k) => { const [t, a, b] = k.split('|'); return t === 'destino' ? 'Destino ' + a : t === 'programa' ? 'Programa ' + a : 'Señal de ' + a + ' hacia ' + k.slice(t.length + a.length + 2); };
   function pintarRev(d) {
     revDatos = d; if (!d) return;
-    const r = d.resultado;
+    const r = d.resultado, sg = aLista(d.seguros);
+    $('x-seg-caja').hidden = !sg.length;
+    $('x-rev-seguros').replaceChildren(...sg.map((k) => h('div', { class: 'dato' }, h('span', { class: 'mono' }, nombreSeguro(k)), h('span', null, btnSeguro(k, 'seguro')))));
     $('x-revisar').disabled = d.estado === 'revisando' || d.estado === 'sin módulo';
     if (!r) { $('x-rev-resumen').textContent = d.estado === 'sin módulo' ? SIN_REV : d.estado === 'revisando' ? 'Revisando… tarda un minuto.' : 'Sin revisar todavía.'; $('x-rev-resumen').className = d.estado === 'sin módulo' ? 'mal-t' : 'tenue';
       $('x-rev-listas').replaceChildren(); llenar('x-rev-destinos'); llenar('x-rev-programas'); return; }
@@ -1794,14 +1810,14 @@
     $('x-rev-listas').replaceChildren(...(r.listas || []).map((l) => h('div', { class: 'dato' }, h('span', null, l.nombre),
       h('span', { class: l.entradas ? 'num' : 'mal-t' }, l.entradas ? l.entradas + ' entradas · ' + l.actualizada : 'no disponible' + (l.error ? ': ' + l.error : '')))));
     const de = [...(r.destinos || []).map((x) => h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, ''), h('td', null, 'Aparece en ' + x.lista), h('td', null, etqNivel(x.nivel)),
-        h('td', { class: 'num' }, btnAcciones(() => itemsDestino(esIp(x.destino) ? '' : x.destino, esIp(x.destino) ? x.destino : '', ''))))),
+        h('td', { class: 'num nowrap' }, btnSeguro('destino|' + String(x.destino).toLowerCase(), x.nivel), ' ', btnAcciones(() => itemsDestino(esIp(x.destino) ? '' : x.destino, esIp(x.destino) ? x.destino : '', ''))))),
       ...(r.senales || []).map((x) => { const m = /^(.*) \((.+):(\d+)\)$/.exec(x.destino) || []; return h('tr', null, h('td', { class: 'mono' }, x.destino), h('td', null, x.app), h('td', null, x.motivo), h('td', null, etqNivel(x.nivel)),
-        h('td', { class: 'num' }, btnAcciones(() => itemsDestino(m[1] || '', m[2] || '', x.app)))); })];
+        h('td', { class: 'num nowrap' }, btnSeguro('senal|' + String(x.app).toLowerCase() + '|' + String(x.destino).toLowerCase(), x.nivel), ' ', btnAcciones(() => itemsDestino(m[1] || '', m[2] || '', x.app)))); })];
     llenar('x-rev-destinos', ...(de.length ? de : [h('tr', null, h('td', { class: 'vacio', colSpan: 5 }, 'Ningún destino aparece en las listas de malware ni hay señales de minería o Tor.'))]));
     const todos = $('x-rev-todos').checked, pr = (r.programas || []).filter((p) => todos || p.nivel !== 'normal');
     llenar('x-rev-programas', ...(pr.length ? pr.map((p) => h('tr', null, h('td', null, p.app), h('td', { class: 'mono' }, p.ruta), h('td', null, p.firma === 'Valid' ? 'válida' : p.firma === 'NotSigned' ? 'sin firma' : p.firma),
-      h('td', null, p.editor), h('td', { class: 'num', 'data-v': p.mb }, nf1.format(p.mb) + ' MB'), h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2, bloqueado: 3 }[p.nivel] }, etqNivel(p.nivel), (p.motivos || []).length ? h('span', { class: 'ruta' }, p.motivos.join(' · ')) : null),
-      h('td', { class: 'num' }, btnAcciones(() => itemsPrograma(p.app, p.ruta)))))
+      h('td', null, p.editor), h('td', { class: 'num', 'data-v': p.mb }, nf1.format(p.mb) + ' MB'), h('td', { 'data-v': { riesgo: 0, revisar: 1, normal: 2, bloqueado: 3, seguro: 4 }[p.nivel] }, etqNivel(p.nivel), (p.motivos || []).length ? h('span', { class: 'ruta' }, p.motivos.join(' · ')) : null),
+      h('td', { class: 'num nowrap' }, btnSeguro('programa|' + String(p.ruta).toLowerCase(), p.nivel), ' ', btnAcciones(() => itemsPrograma(p.app, p.ruta)))))
       : [h('tr', null, h('td', { class: 'vacio', colSpan: 7 }, (r.programas || []).length ? 'Todos los programas están firmados y en carpetas normales. Marca «Mostrar todos» para verlos.' : 'Sin programas registrados.'))]));
   }
 
