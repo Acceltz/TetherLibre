@@ -527,7 +527,7 @@
       ['DNS por el celular', 'cifrado · ' + dnsN],
       ['Modo discreto', est.ajustes.discreto ? 'activo' : 'apagado'],
       ['Intentos rechazados', h('span', { class: s.rechazos ? 'medio-t num' : 'num' }, String(s.rechazos))],
-      ['Vigilancia de la red', est.vigilancia ? h('span', { class: 'ok-t' }, 'cada minuto · ' + hora(est.vigilancia.t) + ' · ' + est.vigilancia.n + ' conexiones revisadas')
+      ['Vigilancia de la red', !('vigilancia' in est) ? h('span', { class: 'mal-t' }, 'no disponible: la sección de seguridad no se cargó') : est.vigilancia ? h('span', { class: 'ok-t' }, 'cada minuto · ' + hora(est.vigilancia.t) + ' · ' + est.vigilancia.n + ' conexiones revisadas')
         : h('span', { class: 'tenue' }, est.listasMalware ? 'empezando' : 'espera las listas de malware')]
     ];
     $('p-seguridad').replaceChildren(...seg.map(([a, b]) => h('div', { class: 'dato' }, h('span', null, a), h('span', null, b))));
@@ -1751,10 +1751,13 @@
   const NIVEL = { normal: ['normal', 'ok'], revisar: ['revisar', 'pir'], riesgo: ['riesgo', 'mal'], bloqueado: ['bloqueado', 'ok'] };
   const etqNivel = (n) => { const x = NIVEL[n] || [n, '']; return h('span', { class: 'etq ' + x[1] }, x[0]); };
   let revDatos = null;
+  // Sin el módulo seguridad /api/seguridad no existe: la revisión queda «no disponible» y el resto de la vista sigue.
+  const SIN_REV = 'No disponible: la revisión de seguridad no se cargó; vuelve a instalar la actualización.';
+  const apiRev = () => api('seguridad').catch((e) => { if (e.message === 'no existe') return { estado: 'sin módulo' }; throw e; });
   $('x-rev-todos').addEventListener('change', () => pintarRev(revDatos));
   async function revisarAhora() {
     try { await api('seguridad', {}); $('x-rev-resumen').textContent = $('p-rev-resumen').textContent = 'Revisando… (baja las listas de malware y revisa la firma de cada programa; tarda un minuto)'; $('p-rev-revisar').disabled = true; }
-    catch (e) { aviso(e.message); }
+    catch (e) { aviso(e.message === 'no existe' ? SIN_REV : e.message); }
   }
   $('x-revisar').addEventListener('click', revisarAhora);
   $('p-rev-revisar').addEventListener('click', revisarAhora);
@@ -1762,8 +1765,8 @@
   // Resumen de la revisión en el Panel: el mismo resultado que muestra Exposición.
   function pintarRevPanel(d) {
     const r = d && d.resultado;
-    $('p-rev-revisar').disabled = !!d && d.estado === 'revisando';
-    if (!r) { $('p-rev-resumen').textContent = d && d.estado === 'revisando' ? 'Revisando… tarda un minuto.' : 'Sin revisar todavía.'; $('p-rev-resumen').className = 'tenue'; $('p-rev-datos').replaceChildren(); return; }
+    $('p-rev-revisar').disabled = !!d && (d.estado === 'revisando' || d.estado === 'sin módulo');
+    if (!r) { $('p-rev-resumen').textContent = d && d.estado === 'sin módulo' ? SIN_REV : d && d.estado === 'revisando' ? 'Revisando… tarda un minuto.' : 'Sin revisar todavía.'; $('p-rev-resumen').className = d && d.estado === 'sin módulo' ? 'mal-t' : 'tenue'; $('p-rev-datos').replaceChildren(); return; }
     $('p-rev-resumen').textContent = (d.estado === 'revisando' ? 'Revisando de nuevo… · ' : '') + r.resumen;
     $('p-rev-resumen').className = /riesgo/.test(r.resumen) ? 'mal-t' : /revisar/.test(r.resumen) ? 'medio-t' : 'ok-t';
     const L = aLista(r.listas), ok = L.filter((l) => l.entradas), todo = [...aLista(r.destinos), ...aLista(r.programas), ...aLista(r.senales)];
@@ -1777,8 +1780,9 @@
   function pintarRev(d) {
     revDatos = d; if (!d) return;
     const r = d.resultado;
-    $('x-revisar').disabled = d.estado === 'revisando';
-    if (!r) { $('x-rev-resumen').textContent = d.estado === 'revisando' ? 'Revisando… tarda un minuto.' : 'Sin revisar todavía.'; return; }
+    $('x-revisar').disabled = d.estado === 'revisando' || d.estado === 'sin módulo';
+    if (!r) { $('x-rev-resumen').textContent = d.estado === 'sin módulo' ? SIN_REV : d.estado === 'revisando' ? 'Revisando… tarda un minuto.' : 'Sin revisar todavía.'; $('x-rev-resumen').className = d.estado === 'sin módulo' ? 'mal-t' : 'tenue';
+      $('x-rev-listas').replaceChildren(); llenar('x-rev-destinos'); llenar('x-rev-programas'); return; }
     $('x-rev-resumen').textContent = (d.estado === 'revisando' ? 'Revisando de nuevo… · ' : '') + 'Revisado el ' + fechaCorta(r.t) + ' (' + r.periodo + '). ' + r.resumen;
     $('x-rev-resumen').className = /riesgo/.test(r.resumen) ? 'mal-t' : /revisar/.test(r.resumen) ? 'medio-t' : 'ok-t';
     $('x-rev-listas').replaceChildren(...(r.listas || []).map((l) => h('div', { class: 'dato' }, h('span', null, l.nombre),
@@ -1954,7 +1958,7 @@
     ultimaVista = Date.now(); ocupado = true;
     try {
       if (vista === 'panel') {
-        const [r, sg] = await Promise.all([api('apps?rango=' + encodeURIComponent(topPeriodo.valor())), api('seguridad')]);
+        const [r, sg] = await Promise.all([api('apps?rango=' + encodeURIComponent(topPeriodo.valor())), apiRev()]);
         cargaVista = r.cargando || 0; pintarTop(r.lista || [], cargaVista); pintarRevPanel(sg);
       }
       else if (vista === 'apps') { const r = await api('apps?rango=' + encodeURIComponent(appsPeriodo.valor())); apps = r.lista || []; cargaVista = r.cargando || 0; pintarApps(); }
@@ -1987,7 +1991,7 @@
   }, 1000);
   window.addEventListener('resize', () => est && dibujar(est.serieD || [], est.serieU || []));
   // Lo que pueden usar las vistas de ui/vistas/ (solo scripts del mismo origen: la CSP no deja cargar otros).
-  window.TL = Object.freeze({ vista: registrarVista, api, $, h, llenar, etqNivel, btnAcciones, itemsPuerto, pintarRev, pintarRevPanel });
+  window.TL = Object.freeze({ vista: registrarVista, api, $, h, llenar, etqNivel, btnAcciones, itemsPuerto, pintarRev, pintarRevPanel, apiRev });
   ir('panel');
   if (modoJuego) ponerJuego(true);
   refrescarEstado();

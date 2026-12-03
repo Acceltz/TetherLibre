@@ -8,7 +8,7 @@ Invoke-Expression ($src.Substring($ini, $fin - $ini).Replace('Split-Path -Parent
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.ps1 -ErrorAction SilentlyContinue)) { foreach ($f in [System.Management.Automation.Language.Parser]::ParseFile($mf.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
-$i2 = $src.IndexOf('$RevisorSeguridad = {'); $f2 = $src.IndexOf('function Pedir-Revision'); Invoke-Expression $src.Substring($i2, $f2 - $i2)
+$RevisorSeguridad = ${function:Revisor-Seguridad}
 New-Item -ItemType Directory -Force $DirDatos, $DirConsumo, $DirLog, $DirDiag | Out-Null
 $Protos = [hashtable]::Synchronized(@{}); $Ajustes = @{ bloqueadas = @() }
 $Fijos = [runspacefactory]::CreateRunspacePool(1, 4); $Fijos.Open(); $Hilos = [hashtable]::Synchronized(@{ parar = $false })

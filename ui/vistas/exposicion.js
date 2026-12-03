@@ -1,7 +1,7 @@
 'use strict';
 // TetherLibre · vista Exposición del PC (Seguridad › Exposición y revisión). Sus datos vienen del módulo exposicion del motor.
 (() => {
-  const { $, h, llenar, etqNivel, btnAcciones, itemsPuerto } = TL;
+  const { $, h, llenar, etqNivel, btnAcciones, itemsPuerto, apiRev } = TL;
   function pintarExp(x) {
     $('x-tunel').replaceChildren(
       h('div', { class: 'dato' }, h('span', null, 'Con los datos del celular'), x.tunel ? h('span', { class: 'ok-t' }, 'cerrada') : h('span', { class: 'tenue' }, 'sin usar ahora')),
@@ -24,6 +24,6 @@
   }
   TL.vista('exposicion', {
     grupo: 'seguridad', titulo: 'Exposición y revisión', posicion: 0,
-    cargar: async () => { const [x, sg] = await Promise.all([TL.api('expuesto'), TL.api('seguridad')]); pintarExp(x); TL.pintarRev(sg); TL.pintarRevPanel(sg); }
+    cargar: async () => { const [x, sg] = await Promise.all([TL.api('expuesto'), apiRev()]); pintarExp(x); TL.pintarRev(sg); TL.pintarRevPanel(sg); }
   });
 })();
