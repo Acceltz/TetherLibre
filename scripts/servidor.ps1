@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.2'
-$RevServidor = '10h'
+$RevServidor = '10i'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -1550,9 +1550,8 @@ function Accion($c) {
 }
 
 # ======================= Torrents =======================
-# Programas de torrent: los conocidos y los que se vieron usando BitTorrent (menos navegadores y programas de Windows). Con el
-# cortafuegos de Windows se les puede quitar la red local, las conexiones entrantes y, al pasar su límite del día (todas las
-# redes), toda la red hasta el día siguiente. Cada opción la enciende el usuario; las reglas van en su propio grupo.
+# Programas de torrent: los conocidos y los que se vieron usando BitTorrent (menos navegadores y programas de Windows). Los usan
+# sing-box (Config-PC) y el cortafuegos de los torrents, que vive en scripts\modulos\torrents.ps1 (sus ajustes, aquí).
 function Programas-Torrent {
     $t = @{}
     if ($Datos.dia) { foreach ($k in @($Datos.dia.apps.Keys)) { if ($k -match $NombresTorrent) { $t[$k] = 1 } } }
@@ -1562,47 +1561,6 @@ function Programas-Torrent {
     }
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) { if ("$($p.Name).exe" -match $NombresTorrent) { $t["$($p.Name).exe"] = 1 } }
     return @($t.Keys | Sort-Object)
-}
-function Aplicar-Torrents([bool]$forzar) {
-    if (-not $forzar -and $E.torrentT -and (Get-Date) -lt $E.torrentT) { return }
-    $E.torrentT = (Get-Date).AddMinutes(2)
-    Asegurar-Dia
-    $tc = $Ajustes.torrent; $progs = @(Programas-Torrent); $err = ''
-    $usado = 0.0; foreach ($k in $progs) { $x = $Datos.dia.apps[$k]; if ($x) { $usado += [double]$x.u + [double]$x.d } }
-    $mb = [math]::Round($usado / 1048576, 1); $tope = [double]$tc.limite -gt 0 -and $mb -ge [double]$tc.limite
-    if ($tope -and $E.torrentAviso -ne [string]$Datos.dia.fecha) {
-        $E.torrentAviso = [string]$Datos.dia.fecha
-        Alerta 'aviso' "Los programas de torrent llegaron a su límite de $($tc.limite) MB de hoy: quedan sin red hasta mañana." 'ajustes'
-        foreach ($c in @($E.snap | Where-Object { $progs -contains $_.app })) { try { [void](Clash 'DELETE' "/connections/$($c.id)") } catch { } }
-    }
-    $quiero = [ordered]@{}
-    foreach ($k in $progs) {
-        $ruta = Ruta-App $k ''; if (-not $ruta) { continue }
-        $h = Huella-Corta $ruta 10
-        $n = Split-Path -Leaf $ruta
-        if ($tope) {
-            $quiero["TetherLibreT-tope-sal-$h"] = @{ dir = 'Outbound'; ruta = $ruta; texto = "$n sin red hasta mañana (límite diario)" }
-            $quiero["TetherLibreT-tope-ent-$h"] = @{ dir = 'Inbound'; ruta = $ruta; texto = "$n sin red hasta mañana (límite diario, entrada)" }
-            continue
-        }
-        if ($tc.lan) {
-            $quiero["TetherLibreT-lan-sal-$h"] = @{ dir = 'Outbound'; ruta = $ruta; remoto = $RedesLan; texto = "$n sin red local" }
-            $quiero["TetherLibreT-lan-ent-$h"] = @{ dir = 'Inbound'; ruta = $ruta; remoto = $RedesLan; texto = "$n sin red local (entrada)" }
-        }
-        if ($tc.entrantes) { $quiero["TetherLibreT-ent-$h"] = @{ dir = 'Inbound'; ruta = $ruta; texto = "$n sin conexiones entrantes" } }
-    }
-    # El cortafuegos solo se consulta si hay algo encendido o pueden quedar reglas de antes (la consulta tarda).
-    if (-not $quiero.Count -and $E.torrentReglas -eq $false) { $E.torrent = [ordered]@{ programas = [object[]]$progs; reglas = 0; mb = $mb; tope = $false; error = '' }; return }
-    $hay = @{}; try { foreach ($r in @(Get-NetFirewallRule -Group $GrupoTorrent -ErrorAction Stop)) { $hay[[string]$r.Name] = 1 } } catch { }
-    foreach ($n in @($hay.Keys)) { if (-not $quiero.Contains($n)) { try { Remove-NetFirewallRule -Name $n -ErrorAction Stop } catch { $err = $_.Exception.Message } } }
-    foreach ($n in @($quiero.Keys)) {
-        if ($hay.ContainsKey($n)) { continue }
-        $q = $quiero[$n]; $p = @{ Name = $n; DisplayName = "TetherLibre · $($q.texto)"; Group = $GrupoTorrent; Direction = $q.dir; Program = $q.ruta; Action = 'Block'; Profile = 'Any'; ErrorAction = 'Stop' }
-        if ($q.remoto) { $p.RemoteAddress = $q.remoto }
-        try { New-NetFirewallRule @p | Out-Null } catch { $err = $_.Exception.Message }
-    }
-    if ($err -and $err -ne $E.torrentError) { Evento 'error' "Cortafuegos (torrents): $err" }
-    $E.torrent = [ordered]@{ programas = [object[]]$progs; reglas = $quiero.Count; mb = $mb; tope = $tope; error = $err }; $E.torrentError = $err; $E.torrentReglas = [bool]$quiero.Count
 }
 
 # ======================= Tiempo sin TetherLibre =======================
@@ -2366,7 +2324,6 @@ function Asegurar-Hilos {
     Revisar-Brechas; Cronometrar 'Revisar-Brechas' $cronH
     Vigilar-Red; Cronometrar 'Vigilar-Red' $cronH
     Sincronizar-Bloqueos $false; Cronometrar 'Sincronizar-Bloqueos' $cronH
-    Aplicar-Torrents $false; Cronometrar 'Aplicar-Torrents' $cronH
     if ($Ajustes.dnsLog -and (-not $Hilos.dns -or $Hilos.dns.asinc.IsCompleted)) {
         $Hilos.dnsActivo = $true
         Liberar-Hilo $Hilos.dns
@@ -3528,7 +3485,7 @@ function Estado {
         modo = $Proc.modo; red = (Red-Actual); celSesion = @{ u = $T.celU; d = $T.celD }; hoyCel = $Datos.dia.cel
         ajustes = $Ajustes; version = $Version; versionApp = $VersionApp; revision = $RevServidor; ui = $E.marcaUI; motorNuevo = [bool]$E.motorNuevo; actualizacion = @($E.pendientes); actualizacionError = $E.actError; inicio = $E.inicio; confirmando = [bool]$E.confirmacion; reabrir = [bool]$E.reabrir
         redes = @($Redes.lista); redesError = $Redes.error
-        alertas = @($E.alertas); limite = $E.limite; bloqueoLimite = @($E.bloqueoLimite.Keys); torrent = $E.torrent
+        alertas = @($E.alertas); limite = $E.limite; bloqueoLimite = @($E.bloqueoLimite.Keys)
         arranque = $E.arranque; modoJuego = [bool]$E.modoJuego; appsHoy = @($Datos.dia.apps.Keys).Count; vigilancia = $E.vigilancia
         listasMalware = [int]($Revision.malIp.Count + $Revision.malDom.Count + $Revision.malRed.Count)
         celApps = [ordered]@{ activo = [bool]$CelApps.activo; t = [string]$CelApps.t; error = [string]$CelApps.error; lista = @($CelApps.lista) }
@@ -3640,7 +3597,7 @@ function Atender($ctx) {
             # Modo juego: la revisión completa de seguridad (firmas de cada programa) se aplaza hasta que termine.
             if ($null -ne $cuerpo.modoJuego) { $E.modoJuego = [bool]$cuerpo.modoJuego; Evento 'info' "Modo juego $(if ($E.modoJuego) { 'activo' } else { 'apagado' })" }
             if ($null -ne $cuerpo.torrent) {
-                $Ajustes.torrent = Torrent-Valido (A-Tabla $cuerpo.torrent); Guardar-Ajustes; Aplicar-Torrents $true
+                $Ajustes.torrent = Torrent-Valido (A-Tabla $cuerpo.torrent); Guardar-Ajustes
                 Evento 'info' "Torrents: red local $(if ($Ajustes.torrent.lan) { 'bloqueada' } else { 'permitida' }), entrantes $(if ($Ajustes.torrent.entrantes) { 'bloqueadas' } else { 'permitidas' }), límite $(if ($Ajustes.torrent.limite) { "$($Ajustes.torrent.limite) MB por día" } else { 'ninguno' })"
             }
             if ($null -ne $cuerpo.limiteCel) { $Ajustes.limiteCel = Limite-Valido (A-Tabla $cuerpo.limiteCel); $E.limT = [datetime]::MinValue; $E.avisosLimite = @{} }

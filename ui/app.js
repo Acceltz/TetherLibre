@@ -1843,14 +1843,17 @@
     $('aj-prio-ahorro-nota').textContent = pa ? 'Última vez: ' + pa + '.' : '';
     $('aj-anclaje').setAttribute('aria-checked', est.ajustes.apagarAnclaje !== false ? 'true' : 'false');
     $('aj-torrent').setAttribute('aria-checked', est.ajustes.torrentCel !== false ? 'true' : 'false');
-    const tc = torrent(), tt = est.torrent || {};
+    // Sin el módulo torrents el estado no trae «torrent»: las opciones quedan apagadas y se dice por qué.
+    const tc = torrent(), tt = est.torrent || {}, tMod = 'torrent' in est;
+    ['aj-t-lan', 'aj-t-ent', 'aj-t-lim', 'aj-t-guardar'].forEach((id) => { $(id).disabled = !tMod; });
     $('aj-t-lan').setAttribute('aria-checked', tc.lan ? 'true' : 'false'); $('aj-t-ent').setAttribute('aria-checked', tc.entrantes ? 'true' : 'false');
     if (document.activeElement !== $('aj-t-lim')) $('aj-t-lim').value = tc.limite > 0 ? tc.limite : '';
     const progs = aLista(tt.programas);
-    $('aj-t-estado').textContent = tt.error ? 'El cortafuegos de Windows no aceptó la regla: ' + tt.error
+    $('aj-t-estado').textContent = !tMod ? 'No disponible: la sección de torrents no se cargó; vuelve a instalar la actualización. Lo que ya estaba puesto en el cortafuegos (también «sin red hasta mañana») sigue activo hasta entonces.'
+      : tt.error ? 'El cortafuegos de Windows no aceptó la regla: ' + tt.error
       : (progs.length ? 'Programas de torrent: ' + progs.join(', ') + ' · hoy ' + bytes((tt.mb || 0) * 1048576) : 'Todavía no se ha visto un programa de torrent.') +
         (tt.reglas ? ' · ' + tt.reglas + (tt.reglas === 1 ? ' regla activa' : ' reglas activas') : '') + (tt.tope ? ' · límite alcanzado: sin red hasta mañana' : '');
-    $('aj-t-estado').className = tt.error || tt.tope ? 'mal-t' : 'tenue';
+    $('aj-t-estado').className = !tMod || tt.error || tt.tope ? 'mal-t' : 'tenue';
     $('aj-monitoreo').setAttribute('aria-checked', est.ajustes.monitoreo ? 'true' : 'false');
     const ini = est.inicio || {};
     $('aj-inicio').setAttribute('aria-checked', ini.activo && ini.esta ? 'true' : 'false');
