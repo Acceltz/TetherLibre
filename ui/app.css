@@ -366,3 +366,8 @@ body.juego .riel { display: none; }
 .mapa-ficha h2.separa-arriba { margin-top: 12px; }
 .mapa-ficha .dato { padding: 4px 0; }
 .mapa path[data-c] { cursor: pointer; }
+/* Juegos › Partidas: icono del juego y la red minuto a minuto. */
+.icono-juego { width: 18px; height: 18px; vertical-align: -4px; margin-right: 8px; border-radius: 4px; display: inline-block; }
+.vacio-ico { background: var(--bg3); }
+table.detalle { width: 100%; margin: 6px 0 10px; font-size: 12px; }
+table.detalle th, table.detalle td { padding: 4px 8px; }

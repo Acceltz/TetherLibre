@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 <script src="/vistas/exposicion.js" defer></script>
+<script src="/vistas/partidas.js" defer></script>
 </head>
 <body>
 <aside class="riel">
@@ -54,6 +55,8 @@
           <div class="cifra"><small>Conexiones</small><b id="p-nc">0</b></div>
         </div>
         <canvas class="grafica" id="grafica" aria-label="Velocidad de los últimos dos minutos"></canvas>
+        <div class="graf-cab separa-arriba"><h2>Medir velocidad</h2><div class="botones"><select class="dia-sel" id="p-medir-red" aria-label="Red que se mide"></select><button class="btn mini" id="p-medir">Medir</button></div></div>
+        <p class="tenue" id="p-medir-res">Mide la bajada y la subida de una red sola (unos 15 s; gasta datos de esa red).</p>
       </div>
       <div class="c12">
         <h2>Redes conectadas</h2>
@@ -393,6 +396,19 @@
     <div class="mas" id="reg-mas"></div>
   </section>
 
+  <section class="vista" data-vista="partidas" hidden>
+    <div class="rejilla">
+      <div class="c12">
+        <h2>Partidas registradas</h2>
+        <p class="nota">Cada partida con su ping y la red por la que fue. «Ver la red» muestra, minuto a minuto, el ping, la cola de la red, la velocidad usada del total y quién más usaba la red.</p>
+        <div class="tabla-caja"><table>
+          <thead><tr><th>Juego</th><th class="num">Inicio</th><th class="num">Minutos</th><th>Red</th><th class="num">Mediana</th><th class="num">95 %</th><th class="num">Jitter</th><th class="num">Pérdida</th><th class="num">Picos</th><th>Prioridad</th><th></th></tr></thead>
+          <tbody id="pt-lista"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
+
   <section class="vista" data-vista="ajustes" hidden>
     <div class="rejilla">
       <div class="caja c7">
@@ -414,22 +430,27 @@
           <button class="interruptor" id="aj-dos" role="switch" aria-checked="true" aria-label="Dos redes"></button>
         </div>
         <div class="ajuste">
-          <div><b>Reparto de las dos redes</b><p>La más rápida: el juego y las descargas van juntos por la red más rápida y el limitador frena las descargas apenas sube el retardo del juego; la otra red queda de respaldo. Separadas: el juego va por la red más estable y lo demás por la otra.</p></div>
+          <div><b>Reparto de las dos redes</b><p>Automático: las descargas van por la red más rápida y el juego por la más estable; durante la partida las descargas pasan a la otra red y vuelven al terminar. Compartir: el juego y las descargas van juntos por la red más rápida y el limitador frena las descargas apenas sube el ping del juego. Separadas: el juego va por la red más estable y lo demás siempre por la otra.</p></div>
           <div class="opciones" id="aj-modo">
-            <label><input type="radio" name="modoRedes" value="rapida"> La más rápida</label>
+            <label><input type="radio" name="modoRedes" value="rapida"> Automático</label>
+            <label><input type="radio" name="modoRedes" value="compartir"> Compartir</label>
             <label><input type="radio" name="modoRedes" value="separar"> Separadas</label>
           </div>
         </div>
         <div class="ajuste">
-          <div><b>Descargas por el Wi-Fi durante la partida</b><p>Tope para Steam, torrents y demás descargas que salen por el Wi-Fi mientras juegas por la otra red: así no cargan el PC ni el router. Vacío o 0: sin tope.</p></div>
+          <div><b>Celular solo para el juego</b><p>Con dos redes, el juego va siempre por el celular y todo lo demás por el Wi-Fi o cable: así ningún otro equipo de la casa comparte la red del juego. Si el celular se cae, el juego sigue por el Wi-Fi.</p></div>
+          <button class="interruptor" id="aj-juego-cel" role="switch" aria-checked="false" aria-label="Celular solo para el juego"></button>
+        </div>
+        <div class="ajuste">
+          <div><b>Descargas por el Wi-Fi durante la partida</b><p>Tope opcional para Steam, torrents y demás descargas que salen por el Wi-Fi mientras juegas por la otra red. Vacío o 0: sin tope.</p></div>
           <div class="botones"><label class="campo-min"><input type="number" id="aj-tope" min="0" step="10" placeholder="sin tope" aria-label="Tope de descargas por el Wi-Fi en Mb/s"> Mb/s</label><button class="btn mini" id="aj-tope-guardar">Guardar</button></div>
         </div>
         <div class="ajuste">
-          <div><b>Prioridad del juego</b><p>Con los datos del celular, mientras hay un juego abierto (o el modo juego), el juego va por una vía directa y las demás aplicaciones quedan con una parte de la velocidad, que se ajusta sola según el ping.</p></div>
+          <div><b>Prioridad del juego</b><p>Mientras hay un juego abierto (o el modo juego), el juego va por una vía directa y, si las demás aplicaciones comparten su red (el celular o el Wi-Fi), se frenan apenas el ping del juego sube por encima de lo normal.</p></div>
           <button class="interruptor" id="aj-prio" role="switch" aria-checked="true" aria-label="Prioridad del juego"></button>
         </div>
         <div class="ajuste">
-          <div><b>Ahorro de datos del celular al jugar</b><p>Enciende el Ahorro de datos de Android mientras dura la partida, para frenar las descargas en segundo plano de las apps del celular (por ejemplo, la Play Store), y lo apaga al terminar.</p><p class="tenue" id="aj-prio-ahorro-nota"></p></div>
+          <div><b>Ahorro de datos del celular al jugar</b><p>Enciende el Ahorro de datos de Android mientras dura una partida por el celular, para frenar las descargas en segundo plano de las apps del celular (por ejemplo, la Play Store), y lo apaga al terminar.</p><p class="tenue" id="aj-prio-ahorro-nota"></p></div>
           <button class="interruptor" id="aj-prio-ahorro" role="switch" aria-checked="true" aria-label="Ahorro de datos del celular al jugar"></button>
         </div>
         <div class="ajuste">

@@ -24,6 +24,13 @@
   }
   TL.vista('exposicion', {
     grupo: 'seguridad', titulo: 'Exposición y revisión', posicion: 0,
-    cargar: async () => { const [x, sg] = await Promise.all([TL.api('expuesto'), apiRev()]); pintarExp(x); TL.pintarRev(sg); TL.pintarRevPanel(sg); }
+    // La revisión es del módulo seguridad: se pinta aunque falte la parte de exposición (y al revés).
+    cargar: async () => {
+      const [x, sg] = await Promise.allSettled([TL.api('expuesto'), apiRev()]);
+      if (sg.status === 'fulfilled') { TL.pintarRev(sg.value); TL.pintarRevPanel(sg.value); }
+      if (x.status === 'fulfilled') pintarExp(x.value);
+      else $('x-tunel').replaceChildren(h('div', { class: 'mal-t' }, /^no existe$/.test(x.reason.message) ? 'No disponible: la sección de exposición no se cargó; vuelve a instalar la actualización.' : 'No se pudo leer: ' + x.reason.message));
+      if (sg.status === 'rejected') throw sg.reason;
+    }
   });
 })();

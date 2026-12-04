@@ -1,4 +1,4 @@
-# Prueba del módulo juegos (10e): se carga por el manifiesto como en el arranque, sin chocar con funciones del núcleo;
+﻿# Prueba del módulo juegos (10e): se carga por el manifiesto como en el arranque, sin chocar con funciones del núcleo;
 # carga pings.json al iniciar, anota y guarda cada medición terminada, sirve sus rutas, y el núcleo sigue sin él.
 $env:SystemRoot = "/tmp/sinwin"; $env:ProgramData = "/home/claude/prueba/pdjue"
 $R = '/tmp/raizJue'
@@ -44,7 +44,7 @@ try {
 } catch { $cargado = $null; "error al cargar: $($_.Exception.Message)" }
 $ModuloCargando = ''
 Ver 'se carga por el manifiesto' ($cargado -and -not $cargado.error) ''
-Ver 'aporta sus tres rutas' ((@($cargado.rutas.Keys) | Sort-Object) -join ',' -eq 'GET /api/juegos,POST /api/juegos/medir,POST /api/juegos/vivo') (@($cargado.rutas.Keys) -join ',')
+Ver 'aporta sus cuatro rutas' ((@($cargado.rutas.Keys) | Sort-Object) -join ',' -eq 'GET /api/juegos,GET /api/juegos/partidas,POST /api/juegos/medir,POST /api/juegos/vivo') (@($cargado.rutas.Keys) -join ',')
 $null = Llamar-Modulos 'iniciar'
 Ver 'iniciar carga el historial válido' ($HistPings.Count -eq 1 -and $HistPings['lol-las'][0].m -eq 120.5) (@($HistPings.Keys) -join ',')
 Ver 'iniciar carga solo los propios válidos' ($PingsPropios.Count -eq 1 -and $PingsPropios[0].host -eq 'mi.servidor.com') (@($PingsPropios | % { $_.host }) -join ',')

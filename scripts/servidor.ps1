@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.2'
-$RevServidor = '10m'
+$RevServidor = '10n'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -137,6 +137,12 @@ $Red2 = [hashtable]::Synchronized(@{ iface = $null; red = ''; tipo = ''; activa 
     muestras = [hashtable]::Synchronized(@{ celular = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); wifi = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) }) })
 $ArchResumenPartidas = Join-Path $DirDiag 'partidas-resumen.csv'
 $ArchAhorro = Join-Path $DirDatos 'ahorro-celular.txt'
+# Iconos de los juegos (de su .exe) para la lista de partidas.
+$DirIconos = Join-Path $DirDatos 'iconos'
+# Puertos de las entradas de «Medir velocidad» (celular y Wi-Fi) del túnel actual.
+$PuertosMedir = [hashtable]::Synchronized(@{})
+# «Medir velocidad» (módulo velocidad): la medición en curso o la última.
+$Velocidad = [hashtable]::Synchronized(@{ estado = 'sin medir'; hilo = $null })
 # Programas que no se toman como juego aunque estén al frente con tráfico UDP.
 $NoJuegos = @('chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'opera_gx.exe', 'vivaldi.exe', 'discord.exe', 'whatsapp.exe', 'telegram.exe',
     'teams.exe', 'ms-teams.exe', 'zoom.exe', 'skype.exe', 'spotify.exe', 'steam.exe', 'steamwebhelper.exe', 'epicgameslauncher.exe', 'onedrive.exe', 'obs64.exe')
@@ -632,7 +638,7 @@ function Probar-Canal {
 function Ajustes-Fabrica {
     $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true
               dominiosBloq = @(); limiteCel = @{ dia = 0; mes = 0; corte = 1; accion = 'avisar' }; limitesApp = @{}; alertaNueva = $true; torrent = (Torrent-Valido $null)
-              prioridad = $true; prioAhorro = $true; prioManual = @{ d = 0; u = 0 }; juegos = @(); capacidad = @{ d = 0; u = 0 }; dosRedes = $true; topeDescargas = 100; capVer = 2; capacidadWifi = @{ d = 0; u = 0 }; modoRedes = 'rapida' }
+              prioridad = $true; prioAhorro = $true; prioManual = @{ d = 0; u = 0 }; juegos = @(); capacidad = @{ d = 0; u = 0 }; dosRedes = $true; topeDescargas = 0; topeVer = 2; capVer = 2; capacidadWifi = @{ d = 0; u = 0 }; capWifiRed = @{}; modoRedes = 'rapida'; juegoCelular = $false }
     foreach ($mod in @($Modulos.Values)) { if ($mod.fabrica) { foreach ($c in @($mod.fabrica.Keys)) { if (-not $r.ContainsKey($c)) { $r[$c] = $mod.fabrica[$c] } } } }
     return $r
 }
@@ -659,9 +665,13 @@ function Cargar-Ajustes {
         if ($a.ContainsKey('dosRedes')) { $r.dosRedes = [bool]$a.dosRedes }
         if ($a.prioManual -is [hashtable]) { $r.prioManual = Manual-Valido $a.prioManual }
         if ($a.juegos) { $r.juegos = @($a.juegos | Where-Object { Nombre-Valido $_ } | Select-Object -Unique -First 50) }
-        if (@('rapida', 'separar') -contains [string]$a.modoRedes) { $r.modoRedes = [string]$a.modoRedes }
+        if (@('rapida', 'compartir', 'separar') -contains [string]$a.modoRedes) { $r.modoRedes = [string]$a.modoRedes }
+        if ($a.ContainsKey('juegoCelular')) { $r.juegoCelular = [bool]$a.juegoCelular }
+        # Velocidad de cada Wi-Fi por su nombre, medida con «Medir velocidad».
+        if ($a.capWifiRed -is [hashtable]) { foreach ($k in @($a.capWifiRed.Keys | Select-Object -First 30)) { $x = Cap-Valida $a.capWifiRed[$k]; if ($x -and $k.Length -le 64) { $r.capWifiRed[$k] = $x } } }
         if ($a.capacidadWifi -is [hashtable]) { $d = 0.0; $u = 0.0; [void][double]::TryParse([string]$a.capacidadWifi.d, [ref]$d); [void][double]::TryParse([string]$a.capacidadWifi.u, [ref]$u); $r.capacidadWifi = @{ d = [math]::Max(0, $d); u = [math]::Max(0, $u) } }
-        if ($a.ContainsKey('topeDescargas')) { $v = 0.0; if ([double]::TryParse([string]$a.topeDescargas, [ref]$v) -and $v -ge 0) { $r.topeDescargas = [math]::Min(2000, $v) } }
+        # Hasta 10m el tope de fábrica era 100 Mb/s: desde 10n es sin tope; un valor puesto a mano se respeta.
+        if ($a.ContainsKey('topeDescargas')) { $v = 0.0; if ([double]::TryParse([string]$a.topeDescargas, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -ge 0 -and -not ([int]$a.topeVer -ne 2 -and $v -eq 100)) { $r.topeDescargas = [math]::Min(2000, $v) } }
         # Desde 9t la velocidad del celular se mide solo con su tráfico (antes se mezclaba con el del Wi-Fi): se mide de nuevo.
         if ($a.capacidad -is [hashtable] -and [int]$a.capVer -eq 2) { $d = 0.0; $u = 0.0; [void][double]::TryParse([string]$a.capacidad.d, [ref]$d); [void][double]::TryParse([string]$a.capacidad.u, [ref]$u); $r.capacidad = @{ d = $(if ($d -ge 250000) { $d } else { 0 }); u = $(if ($u -ge 62500) { $u } else { 0 }) } }
     }
@@ -676,6 +686,14 @@ function Torrent-Valido($t) {
     $o = @{ lan = $false; entrantes = $false; limite = 0.0 }
     if ($t) { $o.lan = [bool]$t.lan; $o.entrantes = [bool]$t.entrantes; $v = 0.0; if ([double]::TryParse([string]$t.limite, [ref]$v) -and $v -ge 0 -and $v -le 10000000) { $o.limite = [math]::Round($v, 1) } }
     return $o
+}
+function Cap-Valida($c) {
+    # Velocidad medida de una red: bajada y subida en bytes/s y la fecha de la medida.
+    if (-not ($c -is [hashtable])) { return $null }
+    $d = 0.0; $u = 0.0; $inv = [Globalization.CultureInfo]::InvariantCulture
+    [void][double]::TryParse([string]$c.d, [Globalization.NumberStyles]::Float, $inv, [ref]$d); [void][double]::TryParse([string]$c.u, [Globalization.NumberStyles]::Float, $inv, [ref]$u)
+    if ($d -le 0 -or $d -gt 2e9 -or $u -lt 0 -or $u -gt 2e9) { return $null }
+    return @{ d = [math]::Round($d); u = [math]::Round($u); prueba = $(if ([string]$c.prueba -match '^\d{4}-\d\d-\d\d') { [string]$c.prueba } else { '' }) }
 }
 function Manual-Valido($m) {
     # Velocidad fija para las demás apps mientras se juega, en Mb/s (0 = automática).
@@ -733,14 +751,33 @@ function Destino-Bloqueado([string]$h, [string]$ip) {
 # Revision-Actual (la última revisión con lo que se bloqueó después) vive en scripts\modulos\seguridad.ps1.
 function Config-PC([string]$modo) {
     $api = @{ clash_api = @{ external_controller = "127.0.0.1:$PuertoApi"; secret = $Ses.api; access_control_allow_origin = @($OrigenUI) } }
+    $PuertosMedir.Clear()
     if ($modo -eq 'monitor') {
-        # Solo observar: todo sale por la red normal del PC (Wi-Fi o cable) y el DNS no se toca.
+        $Red2.aplicado = @{}
+        # Solo observar: todo sale por la red normal del PC (Wi-Fi o cable) y el DNS no se toca. Con el regulador del Wi-Fi,
+        # las descargas pasan por el selector «masivo», que en partida las manda al regulador; el juego, el UDP y el ping van
+        # siempre directo.
+        $entradas = @(); $salidas = @(@{ type = 'direct'; tag = 'directo' }); $reglas = @(@{ action = 'sniff' }, @{ ip_cidr = $RangoTun; action = 'reject' }) + @(Reglas-Bloqueo); $final = 'directo'
+        if ($Prio.puenteWifi) {
+            $entradas = @(@{ type = 'socks'; tag = 'hacia-wifi'; listen = '127.0.0.1'; listen_port = $PuertoWifiReg; users = @(@{ username = $Ses.usuario; password = $Ses.clave }) })
+            $salidas += @{ type = 'socks'; tag = 'wifi-regulado'; server = '127.0.0.1'; server_port = $Prio.puenteWifi.Puerto; version = '5'; username = $Ses.usuario; password = $Ses.clave; udp_over_tcp = $true }
+            $defM = if ($Red2.aplicado.masivo -eq 'wifi-regulado' -and $Prio.partidaDesde) { 'wifi-regulado' } else { 'directo' }
+            $salidas += @{ type = 'selector'; tag = 'masivo'; outbounds = @('directo', 'wifi-regulado'); default = $defM; interrupt_exist_connections = $false }
+            $Red2.aplicado = @{ masivo = $defM }
+            $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ } | Select-Object -Unique)
+            # QUIC y torrents son UDP pero son descargas: van con lo demás (al regulador en partida).
+            $tp = [object[]]@(Programas-Torrent)
+            $reglas = @(@{ inbound = 'hacia-wifi'; action = 'route'; outbound = 'directo' }) + $reglas + @(@{ network = 'icmp'; action = 'route'; outbound = 'directo' },
+                @{ process_name = $jg; action = 'route'; outbound = 'directo' }, @{ network = 'udp'; port = 443; action = 'route'; outbound = 'masivo' }, @{ protocol = 'bittorrent'; action = 'route'; outbound = 'masivo' }) +
+                @($(if ($tp.Count) { @{ process_name = $tp; action = 'route'; outbound = 'masivo' } })) + @(@{ network = 'udp'; action = 'route'; outbound = 'directo' })
+            $final = 'masivo'
+        }
         $cfg = [ordered]@{
             log = @{ level = 'warn'; timestamp = $true }
-            inbounds = @(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30', 'fdfe:dcba:9876::1/126'); mtu = 9000
-                            auto_route = $true; strict_route = $false; dns_mode = 'disabled'; stack = 'mixed'; udp_timeout = '1m' })
-            outbounds = @(@{ type = 'direct'; tag = 'directo' })
-            route = [ordered]@{ rules = @(@(@{ action = 'sniff' }, @{ ip_cidr = $RangoTun; action = 'reject' }) + @(Reglas-Bloqueo)); final = 'directo'; auto_detect_interface = $true; find_process = $true }
+            inbounds = @(@(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30', 'fdfe:dcba:9876::1/126'); mtu = 9000
+                            auto_route = $true; strict_route = $false; dns_mode = 'disabled'; stack = 'mixed'; udp_timeout = '1m' }) + $entradas)
+            outbounds = $salidas
+            route = [ordered]@{ rules = $reglas; final = $final; auto_detect_interface = $true; find_process = $true }
             experimental = $api
         }
         return (ConvertTo-Json -InputObject $cfg -Depth 10)
@@ -756,6 +793,17 @@ function Config-PC([string]$modo) {
     $bloq = @(@($Ajustes.bloqueadas) + @($E.bloqueoLimite.Keys) | Where-Object { $_ } | Select-Object -Unique)
     if ($bloq.Count -gt 0) { [void]$reglas.Add(@{ process_name = $bloq; action = 'reject' }) }
     foreach ($x in @(Reglas-Bloqueo)) { [void]$reglas.Add($x) }
+    # Con una segunda red (Wi-Fi o cable), sus salidas (más abajo).
+    $alt = if ($Ajustes.dosRedes -and $Modulos.Contains('prioridad')) { Red-Alterna } else { $null }
+    $Red2.iface = if ($alt) { $alt.nombre } else { $null }; $Red2.red = if ($alt) { $alt.red } else { '' }; $Red2.tipo = if ($alt) { $alt.tipo } else { '' }
+    # Entradas para «Medir velocidad» de una red sola (con la clave de la sesión), después de los bloqueos.
+    $entradas = New-Object Collections.ArrayList
+    foreach ($par in @(@('celular', 'celular-directo'), @('wifi', 'wifi'))) {
+        if ($par[0] -eq 'wifi' -and -not $alt) { continue }
+        $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $l.Start(); $PuertosMedir[$par[0]] = $l.LocalEndpoint.Port; $l.Stop()
+        [void]$entradas.Add(@{ type = 'mixed'; tag = "medir-$($par[0])"; listen = '127.0.0.1'; listen_port = $PuertosMedir[$par[0]]; users = @(@{ username = $Ses.usuario; password = $Ses.clave }) })
+        [void]$reglas.Add(@{ inbound = "medir-$($par[0])"; action = 'route'; outbound = $par[1] })
+    }
     if ($Ajustes.discreto) {
         [void]$reglas.Add(@{ domain_suffix = $Discretos; action = 'reject' })
         # La prueba de internet de Windows (HTTP sin cifrar a msftconnecttest) se contesta en el PC: no sale por el celular.
@@ -764,8 +812,6 @@ function Config-PC([string]$modo) {
     # Con una segunda red (Wi-Fi o cable), sus salidas: el juego por el selector «juego» y lo demás por «masivo»; los dos los
     # cambia el motor según cuál red sea más estable (Revisar-Redes). Los torrents van por «descarga»: el Wi-Fi o cable (la red
     # rápida) y, si se cae, el celular (salvo que el usuario no los permita por el celular).
-    $alt = if ($Ajustes.dosRedes) { Red-Alterna } else { $null }
-    $Red2.iface = if ($alt) { $alt.nombre } else { $null }; $Red2.red = if ($alt) { $alt.red } else { '' }; $Red2.tipo = if ($alt) { $alt.tipo } else { '' }
     if ($Ajustes.torrentCel -eq $false -and -not $alt) {
         [void]$reglas.Add(@{ protocol = 'bittorrent'; action = 'reject' })
         # El BitTorrent cifrado no se reconoce por su contenido: los programas de torrent se rechazan también por su nombre.
@@ -780,7 +826,7 @@ function Config-PC([string]$modo) {
     $optJ = @('celular-directo'); $optM = @('celular'); $aTorrent = 'masivo'
     if ($alt) { [void]$salidas.Add(@{ type = 'direct'; tag = 'wifi'; bind_interface = $alt.nombre }); $optJ += 'wifi'; $optM += 'wifi'; $aTorrent = 'descarga' }
     # Las demás apps y los torrents salen por el Wi-Fi a través de su regulador (entrada interna «hacia-wifi»).
-    $tagW = 'wifi'; $entradas = New-Object Collections.ArrayList
+    $tagW = 'wifi'
     if ($alt -and $Prio.puenteWifi) {
         $tagW = 'wifi-regulado'
         [void]$salidas.Add(@{ type = 'socks'; tag = 'wifi-regulado'; server = '127.0.0.1'; server_port = $Prio.puenteWifi.Puerto; version = '5'
@@ -824,7 +870,7 @@ function Config-PC([string]$modo) {
 function Iniciar-PC([string]$modo) {
     if (-not (Verificar-Paquete 'win')) { throw 'sing-box.exe no pasó la verificación de integridad.' }
     $ruta = Join-Path $DirDatos "pc-$modo.json"
-    if ($modo -eq 'celular') { Iniciar-Puente } else { Parar-Puente }
+    Iniciar-Puente $modo
     Escribir-Texto $ruta (Config-PC $modo)
     $Proc.modo = $modo; $Proc.inicioPc = Get-Date
     $Proc.pc = Start-Process -FilePath $SbExe -ArgumentList "run -c `"$ruta`"" -NoNewWindow -PassThru `
@@ -963,8 +1009,10 @@ function Medir {
         $prev = $E.conns[$id]
         if ($prev) { $du = $u - $prev.u; $dd = $d - $prev.d } else { $du = $u; $dd = $d }
         if ($du -lt 0) { $du = 0 }; if ($dd -lt 0) { $dd = 0 }
-        # La segunda vuelta del regulador del Wi-Fi (entrada interna desde 127.0.0.1) es el mismo tráfico: no se cuenta dos veces.
-        if ([string]$c.metadata.sourceIP -eq '127.0.0.1') { $nuevo[$id] = @{ u = $u; d = $d }; $saltoU += $du; $saltoD += $dd; continue }
+        # La segunda vuelta del regulador del Wi-Fi (entrada interna «hacia-wifi») es el mismo tráfico: no se cuenta dos veces.
+        # Las de «Medir velocidad» (también desde 127.0.0.1) sí se cuentan.
+        $tipoEnt = [string]$c.metadata.type
+        if ($tipoEnt -match 'hacia-wifi$' -or (-not $tipoEnt -and [string]$c.metadata.sourceIP -eq '127.0.0.1')) { $nuevo[$id] = @{ u = $u; d = $d }; $saltoU += $du; $saltoD += $dd; continue }
         $sal = switch -regex ([string]@($c.chains)[0]) { '^celular' { 'celular' } '^wifi' { 'wifi' } default { 'otra' } }
         $ps = $porSal[$sal]; if (-not $ps) { $ps = @(0.0, 0.0); $porSal[$sal] = $ps }; $ps[0] += $dd; $ps[1] += $du
         $nombre, $ruta = Datos-App ([string]$c.metadata.processPath)
@@ -2266,6 +2314,28 @@ namespace TetherLibre {
             try { otro.Shutdown(SocketShutdown.Send); } catch { }
         }
     }
+    // Ping ICMP que sale desde una IP del PC (la del Wi-Fi o cable): mide esa red aunque el túnel esté encendido.
+    public static class Icmp {
+        [DllImport("iphlpapi.dll", SetLastError = true)] private static extern IntPtr IcmpCreateFile();
+        [DllImport("iphlpapi.dll")] private static extern bool IcmpCloseHandle(IntPtr h);
+        [DllImport("iphlpapi.dll", SetLastError = true)] private static extern uint IcmpSendEcho2Ex(IntPtr h, IntPtr ev, IntPtr apc, IntPtr ctx,
+            uint origen, uint destino, byte[] datos, ushort tam, IntPtr opciones, IntPtr respuesta, uint tamRespuesta, uint espera);
+        private static uint Dir(IPAddress ip) { return BitConverter.ToUInt32(ip.GetAddressBytes(), 0); }
+        // Milisegundos de ida y vuelta; -1 si no respondió a tiempo.
+        public static double Enviar(string origen, string destino, int espera) {
+            IPAddress o, d;
+            if (!IPAddress.TryParse(origen, out o) || !IPAddress.TryParse(destino, out d) || o.AddressFamily != AddressFamily.InterNetwork || d.AddressFamily != AddressFamily.InterNetwork) return -1;
+            IntPtr h = IcmpCreateFile();
+            if (h == new IntPtr(-1)) return -1;
+            IntPtr r = Marshal.AllocHGlobal(256);
+            try {
+                byte[] datos = new byte[32];
+                uint n = IcmpSendEcho2Ex(h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, Dir(o), Dir(d), datos, (ushort)datos.Length, IntPtr.Zero, r, 256, (uint)espera);
+                if (n == 0 || Marshal.ReadInt32(r, 4) != 0) return -1;
+                return (double)(uint)Marshal.ReadInt32(r, 8);
+            } finally { Marshal.FreeHGlobal(r); IcmpCloseHandle(h); }
+        }
+    }
     public static class Ventana {
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -2286,13 +2356,16 @@ function Cargar-Puente {
     try { Add-Type -TypeDefinition $CodigoPuente -Language CSharp -ErrorAction Stop; return $true }
     catch { $Prio.errorTipo = $_.Exception.Message; $Prio.error = "El regulador no se pudo preparar: $($_.Exception.Message)"; Evento 'error' $Prio.error; return $false }
 }
-function Iniciar-Puente {
+function Iniciar-Puente([string]$modo = 'celular') {
+    # Con el celular: regulador del canal USB y, con dos redes, el del Wi-Fi. Solo con Wi-Fi o cable (monitoreo): el del Wi-Fi.
     Parar-Puente
-    if (-not $Ajustes.prioridad -or -not (Cargar-Puente)) { return }
-    try { $Prio.puente = New-Object TetherLibre.Puente ([int]$PuertoCanal); $Prio.error = ''; $Prio.cuentaT = $null }
-    catch { $Prio.puente = $null; $Prio.error = "El regulador no arrancó: $($_.Exception.Message)"; Evento 'error' $Prio.error }
+    if (-not $Ajustes.prioridad -or -not $Modulos.Contains('prioridad') -or -not (Cargar-Puente)) { return }
+    if ($modo -eq 'celular') {
+        try { $Prio.puente = New-Object TetherLibre.Puente ([int]$PuertoCanal); $Prio.error = ''; $Prio.cuentaT = $null }
+        catch { $Prio.puente = $null; $Prio.error = "El regulador no arrancó: $($_.Exception.Message)"; Evento 'error' $Prio.error }
+    }
     # Regulador del Wi-Fi: las descargas que salen por el Wi-Fi pasan por él y vuelven a sing-box por una entrada interna.
-    if ($Ajustes.dosRedes) {
+    if ($Ajustes.dosRedes -or $modo -eq 'monitor') {
         try {
             $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $l.Start(); $script:PuertoWifiReg = $l.LocalEndpoint.Port; $l.Stop()
             $Prio.puenteWifi = New-Object TetherLibre.Puente ([int]$PuertoWifiReg)
@@ -2322,7 +2395,7 @@ function Red-Alterna {
         Sort-Object { $_.tipo -ne 'Ethernet' })
     if (-not $c.Count) { return $null }
     $x = $c[0]
-    return @{ nombre = [string]$x.nombre; tipo = [string]$x.tipo; red = $(if ($x.wifi -and $x.wifi.ssid) { [string]$x.wifi.ssid } else { [string]$x.red }) }
+    return @{ nombre = [string]$x.nombre; tipo = [string]$x.tipo; red = $(if ($x.wifi -and $x.wifi.ssid) { [string]$x.wifi.ssid } else { [string]$x.red }); ip = [string](@($x.ipv4)[0] -replace '/.*$', '') }
 }
 # El medidor de las dos redes, el reparto (Revisar-Redes) y su estado viven en scripts\modulos\prioridad.ps1.
 
@@ -2892,14 +2965,18 @@ function Atender($ctx) {
             if ($null -ne $cuerpo.prioridad) { $Ajustes.prioridad = [bool]$cuerpo.prioridad; Evento 'info' "Prioridad del juego $(if ($Ajustes.prioridad) { 'activa' } else { 'apagada' })" }
             if ($null -ne $cuerpo.dosRedes) { $Ajustes.dosRedes = [bool]$cuerpo.dosRedes; Evento 'info' "Dos redes $(if ($Ajustes.dosRedes) { 'activas: el juego va por la red más estable y las demás apps por la otra' } else { 'apagadas: todo va por el celular' })" }
             if ($null -ne $cuerpo.modoRedes) {
-                if (@('rapida', 'separar') -notcontains [string]$cuerpo.modoRedes) { Json $ctx @{ error = 'valor inválido' } 400; return }
+                if (@('rapida', 'compartir', 'separar') -notcontains [string]$cuerpo.modoRedes) { Json $ctx @{ error = 'valor inválido' } 400; return }
                 $Ajustes.modoRedes = [string]$cuerpo.modoRedes; $Red2.elegida = $false; $Red2.evalT = [datetime]::MinValue; $Red2.cambioT = [datetime]::MinValue
-                Evento 'info' "Dos redes: $(if ($Ajustes.modoRedes -eq 'rapida') { 'el juego y las descargas van por la red más rápida y el limitador cuida el ping' } else { 'el juego va por la red más estable y lo demás por la otra' })"
+                Evento 'info' "Dos redes: $(switch ($Ajustes.modoRedes) { 'rapida' { 'automático: las descargas por la red más rápida y, en partida, por la otra; el juego por la más estable' } 'compartir' { 'el juego y las descargas van por la red más rápida y el limitador cuida el ping' } default { 'el juego va por la red más estable y lo demás por la otra' } })"
             }
             if ($null -ne $cuerpo.topeDescargas) {
-                $v = 0.0; if (-not [double]::TryParse([string]$cuerpo.topeDescargas, [ref]$v) -or $v -lt 0) { Json $ctx @{ error = 'valor inválido' } 400; return }
+                $v = 0.0; if (-not [double]::TryParse([string]$cuerpo.topeDescargas, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or $v -lt 0) { Json $ctx @{ error = 'valor inválido' } 400; return }
                 $Ajustes.topeDescargas = [math]::Min(2000, [math]::Round($v, 1))
                 Evento 'info' "Descargas por el Wi-Fi durante la partida: $(if ($Ajustes.topeDescargas -gt 0) { "hasta $($Ajustes.topeDescargas) Mb/s" } else { 'sin tope' })"
+            }
+            if ($null -ne $cuerpo.juegoCelular) {
+                $Ajustes.juegoCelular = [bool]$cuerpo.juegoCelular; $Red2.elegida = $false; $Red2.evalT = [datetime]::MinValue; $Red2.cambioT = [datetime]::MinValue
+                Evento 'info' "Red del juego: $(if ($Ajustes.juegoCelular) { 'el celular, solo para el juego (lo demás va por el Wi-Fi o cable)' } else { 'la más estable' })"
             }
             if ($null -ne $cuerpo.prioAhorro) { $Ajustes.prioAhorro = [bool]$cuerpo.prioAhorro; if ($Ajustes.prioAhorro) { $Prio.ahorroFalla = $false } }
             if ($null -ne $cuerpo.prioManual) {
@@ -2992,7 +3069,8 @@ function Atender($ctx) {
 function Registrar-Modulo($m) {
     if (-not $ModuloCargando) { throw 'Registrar-Modulo solo se usa al cargar un módulo' }
     $m.nombre = $ModuloCargando; $m.error = ''
-    foreach ($tar in @($m.tareas)) { if ($tar) { $tar.prox = [DateTime]::MinValue } }
+    # Las tareas que anotan su propia lentitud (Cronometrar) no se cuentan otra vez; las demás, con el nombre del módulo.
+    foreach ($tar in @($m.tareas)) { if ($tar) { $tar.prox = [DateTime]::MinValue; $tar.propio = "$($tar.hacer)" -match 'Cronometrar' } }
     $Modulos[$ModuloCargando] = $m
 }
 function Modulos-Manifiesto {
@@ -3033,8 +3111,14 @@ function Correr-Tareas {
             if ($tar.prox -gt $ahora.AddSeconds([math]::Max(1, [double]$tar.cada))) { $tar.prox = $ahora }
             if ($ahora -lt $tar.prox) { continue }
             $tar.prox = $ahora.AddSeconds([math]::Max(1, [double]$tar.cada))
-            try { $null = & $tar.hacer } catch { $mod.error = "tarea: $($_.Exception.Message)" }
+            $cronT = [Diagnostics.Stopwatch]::StartNew()
+            try { $null = & $tar.hacer; $tar.fallo = $false } catch { $mod.error = "tarea: $($_.Exception.Message)"; $tar.fallo = $true }
+            if (-not $tar.propio) { Cronometrar "Tarea de $($mod.nombre)" $cronT }
+            # Lo que tardó la tarea ya quedó anotado: no se cuenta otra vez como «Correr-Tareas».
+            if ($reloj) { $reloj.Restart() }
         }
+        # El error de una tarea se borra cuando ninguna de sus tareas sigue fallando.
+        if ([string]$mod.error -like 'tarea:*' -and -not @(@($mod.tareas) | Where-Object { $_ -and $_.fallo }).Count) { $mod.error = '' }
     }
 }
 function Estado-Modulos {
@@ -3077,6 +3161,7 @@ foreach ($ModuloX in @($ModulosFallidos.Keys)) { Alerta 'error' "No se cargó el
 Anotar-Arranque "Módulos: $(if ($Modulos.Count) { @($Modulos.Keys) -join ', ' } else { 'ninguno' })$(if ($ModulosFallidos.Count) { " (no se cargaron: $(@($ModulosFallidos.Keys) -join ', '))" })"
 try { $Ajustes = Cargar-Ajustes } catch { Anotar-Arranque "Ajustes dañados, se usan los de fábrica: $($_.Exception.Message)"; $Ajustes = Ajustes-Fabrica }
 $Ses.api = Aleatorio 32
+$Ses.usuario = Aleatorio 12; $Ses.clave = Aleatorio 24
 $E.marcaUI = Marcas-UI; $E.marcaMotor = Marca-Motor; $E.revArchivos = Get-Date
 # La ventana consulta al motor cada 4 s aunque esté minimizada junto al reloj. Si deja de hacerlo (se cerró o se
 # finalizó la tarea), el motor se apaga solo y apaga sing-box, el celular y la captura.

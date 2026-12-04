@@ -1,4 +1,4 @@
-# Prueba del módulo prioridad (10k): se carga por el manifiesto sin chocar con el núcleo; sus tareas (por Correr-Tareas)
+﻿# Prueba del módulo prioridad (10k): se carga por el manifiesto sin chocar con el núcleo; sus tareas (por Correr-Tareas)
 # corren el reparto de las redes y luego la prioridad, con sus errores donde antes; /api/estado y el diagnóstico traen
 # «prioridad» y «dosRedes» solo con el módulo; POST /api/ajustes (ruta real) apaga el Ahorro de datos y suelta el límite
 # activo; al cerrar suelta la prioridad. El regulador, Red-Alterna, Restaurar-Ahorro y los ajustes siguen en el núcleo.
@@ -28,7 +28,7 @@ $llamadas = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.Comman
 Ver 'el núcleo no llama funciones del módulo' (@($delMod | Where-Object { $llamadas -contains $_ }).Count -eq 0) (@($delMod | Where-Object { $llamadas -contains $_ }) -join ',')
 $definidas = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
 Ver 'el módulo no repite funciones del núcleo' (@($delMod | Where-Object { $definidas -contains $_ }).Count -eq 0) ''
-$esperadas = 'Activar-Prioridad,Ajustar-Limite,Anotar-Partida,Aplicar-Tope,Capacidad-Medida,Capacidad-Red,Desactivar-Prioridad,Detectar-Juego,Empezar-Partida,Estado-Prioridad,Estado-Redes,Limite-Alcanzado,Medidor-Redes,Metricas-Enlace,Mover-Conexiones,Muestras-Prio,Nombre-Red,Ping-Prioridad,Pisos,Poner-Ahorro,Poner-Selector,Proceso-AlFrente,Prueba-Internet,Puente-De,Red-Compartida,Revisar-Prioridad,Revisar-Redes,Terminar-Partida,Texto-Vel,Top-Apps'
+$esperadas = 'Activar-Prioridad,Ajustar-Limite,Anotar-Partida,Aplicar-Tope,Capacidad-Medida,Capacidad-Red,Cola-Red,Desactivar-Prioridad,Detectar-Juego,Empezar-Partida,Escribir-Partida,Estado-Prioridad,Estado-Redes,Icmp-Celular,Icmp-Pc,Icono-Juego,Limite-Alcanzado,Limites-Iniciales,Mediana-De,Metricas-Enlace,Mover-Conexiones,Muestras-Vivas,Nombre-Red,Nombre-Wifi,Pisos,Poner-Ahorro,Poner-Selector,Proceso-AlFrente,Prueba-Internet,Puente-De,Red-Compartida,Revisar-Prioridad,Revisar-Redes,Revisar-Saturacion,Rotar-Partidas,Soltar-Limite,Soltar-Selector,Techo-Red,Terminar-Partida,Texto-Vel,Top-Apps,Trafico-Wifi,Wifi-Medido'
 Ver 'el módulo trae la prioridad, las partidas y las dos redes' ((($delMod | Sort-Object) -join ',') -eq $esperadas) (($delMod | Sort-Object) -join ',')
 $sueltas = @($modAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
 Ver 'el módulo solo tiene funciones y Registrar-Modulo' ($sueltas.Count -eq 1 -and $sueltas[0].Extent.Text -like 'Registrar-Modulo*') ''
@@ -48,7 +48,7 @@ $e0 = Partes-Modulos 'estado'; $d0 = Partes-Modulos 'diagnostico'
 Ver 'el estado trae «prioridad» y «dosRedes»' (@($e0.Keys) -ccontains 'prioridad' -and @($e0.Keys) -ccontains 'dosRedes' -and @($d0.Keys) -ccontains 'prioridad' -and @($d0.Keys) -ccontains 'dosRedes' -and $e0.prioridad.encendida -eq [bool]$Ajustes.prioridad -and $e0.dosRedes.encendida -eq [bool]$Ajustes.dosRedes) (ConvertTo-Json -Compress -Depth 3 $e0)
 Ver 'el diagnóstico también' ($d0.Contains('prioridad') -and $d0.Contains('dosRedes') -and $d0.prioridad.encendida -eq [bool]$Ajustes.prioridad -and $d0.dosRedes.encendida -eq [bool]$Ajustes.dosRedes) ''
 $hilos = @($modAst.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Iniciar-Hilo' }, $true))
-Ver 'sus dos hilos se lanzan con funciones del propio módulo' ($hilos.Count -eq 2 -and @($hilos | Where-Object { $_.CommandElements[1].Extent.Text -match '^\$\{function:([\w-]+)\}$' -and $delMod -contains $Matches[1] }).Count -eq 2) (($hilos | ForEach-Object { $_.CommandElements[1].Extent.Text }) -join ',')
+Ver 'sus tres hilos se lanzan con funciones del propio módulo' ($hilos.Count -eq 3 -and @($hilos | Where-Object { $_.CommandElements[1].Extent.Text -match '^\$\{function:([\w-]+)\}$' -and $delMod -contains $Matches[1] }).Count -eq 3) (($hilos | ForEach-Object { $_.CommandElements[1].Extent.Text }) -join ',')
 Ver 'sin errores del módulo' (-not $mod.error) $mod.error
 
 # 4) Las tareas por Correr-Tareas: primero las redes, después la prioridad, con su nombre en «lentos»

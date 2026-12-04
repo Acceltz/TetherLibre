@@ -101,7 +101,7 @@
     juego: ['Modo juego', [['juego']]], panel: ['Panel', [['panel']]], apps: ['Aplicaciones', [['apps']]],
     trafico: ['Tráfico', [['conexiones', 'Conexiones'], ['servidores', 'Servidores'], ['analisis:grafica', 'Gráfica'], ['analisis:protocolos', 'Protocolos'],
       ['analisis:conversaciones', 'Conversaciones'], ['analisis:mapa', 'Mapa'], ['analisis:dns', 'Consultas DNS'], ['analisis:captura', 'Captura']]],
-    juegos: ['Juegos', [['juegos']]],
+    juegos: ['Juegos', [['juegos', 'Servidores']]],
     seguridad: ['Seguridad', [['reglas', 'Reglas y bloqueos'], ['registro', 'Registro']]],
     ajustes: ['Ajustes', [['ajustes']]]
   };
@@ -437,6 +437,25 @@
     }));
   }
 
+  // Medir velocidad (módulo velocidad): la red escogida, el avance y el último resultado.
+  let velo = null, veloT = 0;
+  async function pintarMedir(forzar) {
+    if (!forzar && velo && velo.estado !== 'midiendo' && Date.now() - veloT < 15000) return;
+    veloT = Date.now();
+    try { velo = await api('velocidad'); } catch (e) { velo = { estado: 'no' }; $('p-medir').disabled = true; $('p-medir-res').textContent = /^no existe$/.test(e.message) ? 'No disponible: la sección de medir velocidad no se cargó.' : 'No se pudo leer: ' + e.message; return; }
+    const sel = $('p-medir-red'), redes = velo.redes || {}, elegida = sel.value;
+    const opts = Object.keys(redes).map((k) => h('option', { value: k }, redes[k]));
+    if (sel.options.length !== opts.length || [...sel.options].some((o, i) => o.value !== opts[i].value || o.textContent !== opts[i].textContent)) { sel.replaceChildren(...opts); if (redes[elegida]) sel.value = elegida; }
+    const mid = velo.estado === 'midiendo'; $('p-medir').disabled = mid;
+    $('p-medir-res').className = velo.estado === 'error' ? 'mal-t' : mid ? 'medio-t' : 'tenue';
+    $('p-medir-res').textContent = mid ? 'Midiendo ' + (velo.titulo || '') + ' (' + (velo.fase === 'subida' ? 'subida' : 'bajada') + ')' + (velo.d ? ': bajada ' + bits(velo.d) : '') + (velo.u ? ' · subida ' + bits(velo.u) : '') + '…'
+      : velo.estado === 'listo' ? (velo.titulo || '') + ' · ' + hora(velo.t) + ': bajada ' + bits(velo.d) + ' y subida ' + bits(velo.u) + '.'
+      : velo.estado === 'error' ? 'No se pudo medir ' + (velo.titulo || '') + ': ' + velo.error
+      : 'Mide la bajada y la subida de una red sola (unos 15 s; gasta datos de esa red).';
+  }
+  $('p-medir').addEventListener('click', async () => {
+    try { await api('velocidad', { red: $('p-medir-red').value }); pintarMedir(true); } catch (e) { aviso('No se pudo medir: ' + e.message); }
+  });
   function pintarEstado() {
     let [nombre, clase] = FASES[est.fase] || [est.fase, ''];
     if (est.fase === 'conectado') nombre = 'Datos del celular';
@@ -452,7 +471,7 @@
     if (est.quiere) { bc.textContent = 'Apagar datos del celular'; bc.classList.add('alto'); }
     else { bc.textContent = 'Usar datos del celular'; bc.classList.remove('alto'); }
     $('reloj').textContent = est.fase === 'conectado' ? duracion(est.desde) : '';
-    if (vista === 'panel') pintarRedes(est.redes);
+    if (vista === 'panel') { pintarRedes(est.redes); pintarMedir(); }
     pintarAlertas();
 
     const pf = $('p-fase'); pf.textContent = nombre; pf.className = 'estado-grande ' + (clase === 'est' ? 'est' : clase);
@@ -982,16 +1001,19 @@
     $('jg-prio').replaceChildren(...datosPrio(pr));
     const top = aLista(pr.top);
     $('jg-top').replaceChildren(...(top.length ? top.map((a) => dato(a.app + (a.app === pr.app ? ' (juego)' : ''), '↓ ' + bits(a.d) + ' · ↑ ' + bits(a.u), 'num'))
-      : [h('div', { class: 'tenue' }, 'prioridad' in est ? 'Ninguna aplicación está usando la red ahora.' : SIN_PRIO)]));
+      : [h('div', { class: 'tenue' }, 'prioridad' in est ? 'Ninguna aplicación está usando la red ahora.' : sinPrio())]));
     dibujarPing($('jg-prio-graf'), aLista(pr.serie));
     $('jg-redes').replaceChildren(...datosRedes(est.dosRedes));
   }
   // Sin el módulo prioridad el estado no trae «prioridad» ni «dosRedes»: se dice en su lugar y sus ajustes quedan apagados.
-  const SIN_PRIO = 'No disponible: la sección de prioridad del juego y dos redes no se cargó; vuelve a instalar la actualización.', SIN_AJ_PRIO = 'No disponible: la sección de prioridad del juego y dos redes no se cargó; vuelve a instalar la actualización. Mientras tanto, «Dos redes» y «Prioridad del juego» se pueden apagar para que todo vaya por el celular sin regulador.';
+  // Si el módulo cargó pero su parte del estado falló, se dice el error (no que no se cargó).
+  const errorMod = (n) => { const m = (Array.isArray(est && est.modulos) ? est.modulos : []).find((x) => x.nombre === n); return m && m.error && !/^no se cargó/.test(m.error) ? m.error : ''; };
+  const sinPrio = () => errorMod('prioridad') ? 'No disponible por un error de la sección de prioridad: ' + errorMod('prioridad') : 'No disponible: la sección de prioridad del juego y dos redes no se cargó; vuelve a instalar la actualización.';
+  const SIN_AJ_PRIO = ' Mientras tanto, «Dos redes» y «Prioridad del juego» se pueden apagar para que todo vaya por la red normal sin regulador.';
   // Dos redes: qué red lleva el juego, cuál lo demás y cómo está cada una (retardo HTTP medido cada 3 s en cada salida).
   function datosRedes(r) {
     const dato = (a, b, cls) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b));
-    if (est && !('dosRedes' in est)) return [dato('Estado', SIN_PRIO, 'mal-t')];
+    if (est && !('dosRedes' in est)) return [dato('Estado', sinPrio(), 'mal-t')];
     if (!r || !est) return [];
     if (!r.encendida) return [dato('Estado', 'apagado en Ajustes: todo va por el celular', 'tenue')];
     if (est.modo !== 'celular') return [dato('Estado', 'se usa con los datos del celular encendidos', 'tenue')];
@@ -999,24 +1021,21 @@
     const seg = r.segunda || {}, nom = (k) => (k === 'wifi' ? (seg.tipo || 'Wi-Fi') + (seg.red ? ' · ' + seg.red : '') : 'Datos del celular');
     if (!r.activa) return [dato('Estado', 'midiendo las dos redes…', 'tenue')];
     const fila = (k, m) => !m ? dato(nom(k), 'midiendo…', 'tenue')
-      : dato(nom(k), m.caida ? 'sin respuesta' : 'retardo web ' + nf1.format(m.mediana) + ' ms · p95 ' + nf1.format(m.p95) + ' ms · jitter ' + nf1.format(m.jitter) + ' ms · pérdida ' + nf1.format(m.perdida) + ' %',
+      : dato(nom(k), m.caida || m.mediana == null ? 'sin respuesta' : 'ping ' + nf1.format(m.mediana) + ' ms · p95 ' + nf1.format(m.p95) + ' ms · jitter ' + nf1.format(m.jitter) + ' ms · pérdida ' + nf1.format(m.perdida) + ' %',
         m.caida || m.perdida > 2 || m.jitter > 30 ? 'mal-t' : m.p95 < 120 ? 'ok-t' : 'medio-t');
-    const cap = (c) => (c && c.d > 0 ? bits(c.d) + ' / ' + bits(c.u) : 'sin medir');
-    const rapida = r.modo !== 'separar', resp = r.juego === 'wifi' ? 'celular' : 'wifi';
-    if (rapida) return [dato('Juego y descargas por', nom(r.juego) + (r.failover ? ' (la otra red se cayó)' : r.congelada ? ' · fija durante la partida' : ''), 'ok-t'),
-      r.masivo !== r.juego ? dato('Demás apps por', nom(r.masivo) + ' (la red del juego no responde)', 'medio-t') : dato('Respaldo', nom(resp)),
-      r.reguladoWifi || (est.prioridad && est.prioridad.activa) ? dato('Limitador', 'frena las descargas según el retardo del juego', 'ok-t') : null,
-      fila(r.juego, r[r.juego]), fila(resp, r[resp]),
-      dato('Mayor velocidad vista', 'celular ' + cap(r.capCelular) + ' · ' + (seg.tipo || 'Wi-Fi') + ' ' + cap(r.capWifi), 'num'),
-      h('p', { class: 'tenue' }, 'El retardo web es lo que tarda una petición completa a internet (varias idas y vueltas), no el ping del juego: sirve para comparar las dos redes.')].filter(Boolean);
-    return [dato('Juego por', nom(r.juego) + (r.failover ? ' (cambió porque la otra red se cayó)' : r.congelada ? ' · fija durante la partida' : ''), 'ok-t'),
-      dato('Demás apps por', nom(r.masivo) + (r.masivo === r.juego ? ' (la otra red no responde' + (r.limite ? ' o el celular llegó a su límite' : '') + ')' : r.limite && r.masivo === 'wifi' ? ' (el celular llegó a su límite de datos)' : '')),
-      r.descarga ? dato('Torrents por', nom(r.descarga) + (r.descarga === 'celular' ? ' (el ' + (seg.tipo || 'Wi-Fi') + ' no responde)' : '')) : null,
-      r.reguladoWifi ? dato('Descargas por el ' + (seg.tipo || 'Wi-Fi'), 'comparten la red del juego: se frenan según su retardo', 'medio-t')
+    const cap = (c) => (c && c.d > 0 ? bits(c.d) + ' / ' + bits(c.u) : 'sin medir'), otra = (k) => (k === 'wifi' ? 'celular' : 'wifi');
+    const modo = r.juegoCelular ? 'celular solo para el juego' : { rapida: 'automático', compartir: 'compartir', separar: 'separadas' }[r.modo] || r.modo;
+    const porque = r.failover ? ' (la otra red se cayó)' : r.congelada ? ' · fija durante la partida' : r.juegoCelular && r.juego === 'celular' ? ' (elegido en Ajustes)' : r.saturado && r.juego === 'celular' ? ' (otro equipo está llenando el Wi-Fi)' : '';
+    return [dato('Reparto', modo),
+      dato(r.masivo === r.juego ? 'Juego y descargas por' : 'Juego por', nom(r.juego) + porque, 'ok-t'),
+      r.masivo !== r.juego ? dato('Descargas y demás apps por', nom(r.masivo) + (r.limite && r.masivo === 'wifi' ? ' (el celular llegó a su límite de datos)' : '')) : dato('Respaldo', nom(otra(r.juego))),
+      r.descarga && r.descarga !== r.masivo ? dato('Torrents por', nom(r.descarga)) : null,
+      r.reguladoWifi || (est.prioridad && est.prioridad.activa && est.prioridad.limD + est.prioridad.limU > 0) ? dato('Limitador', 'frena las descargas si sube el ping del juego', 'ok-t')
         : r.topeActivo ? dato('Descargas por el ' + (seg.tipo || 'Wi-Fi'), 'hasta ' + nf1.format(r.tope) + ' Mb/s mientras dura la partida') : null,
-      fila(r.juego, r[r.juego]), fila(r.juego === 'wifi' ? 'celular' : 'wifi', r[r.juego === 'wifi' ? 'celular' : 'wifi']),
-      dato('Mayor velocidad vista', 'celular ' + cap(r.capCelular) + ' · ' + (seg.tipo || 'Wi-Fi') + ' ' + cap(r.capWifi), 'num'),
-      h('p', { class: 'tenue' }, 'El retardo web es lo que tarda una petición completa a internet (varias idas y vueltas), no el ping del juego: sirve para comparar las dos redes.')].filter(Boolean);
+      r.saturado ? dato(seg.tipo || 'Wi-Fi', 'otro equipo de la casa lo está llenando', 'medio-t') : null,
+      fila(r.juego, r[r.juego]), fila(otra(r.juego), r[otra(r.juego)]),
+      dato('Velocidad', 'celular ' + cap(r.capCelular) + ' · ' + (seg.tipo || 'Wi-Fi') + ' ' + cap(r.capWifi) + (r.capWifiMedida ? ' (medida)' : ' (vista)'), 'num'),
+      h('p', { class: 'tenue' }, 'Ping ICMP de cada red a 1.1.1.1, 8.8.8.8 y al servidor de la partida (si responde). La velocidad se mide en Panel › Medir velocidad.')].filter(Boolean);
   }
 
   // ---------- Prioridad del juego ----------
@@ -1027,20 +1046,21 @@
   }
   function datosPrio(p) {
     const dato = (a, b, cls) => h('div', { class: 'dato' }, h('span', null, a), h('span', { class: cls || null }, b));
-    if (est && !('prioridad' in est)) return [dato('Estado', SIN_PRIO, 'mal-t')];
+    if (est && !('prioridad' in est)) return [dato('Estado', sinPrio(), 'mal-t')];
     if (!p || !est) return [];
-    const partida = p.partida ? dato('Partida registrada', p.partida.juego + ' · ' + duracion(p.partida.desde) + ' · en diagnostico\\partidas.csv', 'num') : null;
+    const partida = p.partida ? dato('Partida registrada', p.partida.juego + ' · ' + duracion(p.partida.desde) + ' · en Juegos › Partidas', 'num') : null;
     if (!p.encendida) return [dato('Estado', 'apagada en Ajustes: solo se mide el ping de la partida', 'tenue'), partida].filter(Boolean);
-    if (!p.disponible) return [dato('Estado', p.error || 'funciona con los datos del celular', p.error ? 'mal-t' : 'tenue')];
+    if (!p.disponible) return [dato('Estado', p.error || 'funciona con los datos del celular o con el monitoreo de red encendido', p.error ? 'mal-t' : 'tenue')];
     const dr = est.dosRedes || {};
-    if (!p.activa && dr.activa && dr.juego !== dr.masivo) return [dato('Estado', 'no hace falta frenar: el juego y las demás apps van por redes distintas', 'ok-t'), partida].filter(Boolean);
+    if ((!p.activa || !(p.limD + p.limU)) && dr.activa && dr.juego !== dr.masivo) return [dato('Estado', 'no hace falta frenar: el juego y las demás apps van por redes distintas', 'ok-t'), partida].filter(Boolean);
     if (!p.activa) return [dato('Estado', 'lista, esperando un juego', 'tenue'), dato('Se activa', 'al abrir un juego en línea o con el modo juego'), partida].filter(Boolean);
     const lim = (v) => (v > 0 ? bits(v) : 'libre');
     return [dato('Prioridad para', p.juego ? p.juego + (p.ip ? ' · ' + p.ip : '') : 'el modo juego', 'ok-t'),
       dato('Demás apps · bajada', bits(p.usoD) + ' de ' + lim(p.limD), 'num'),
       dato('Demás apps · subida', bits(p.usoU) + ' de ' + lim(p.limU), 'num'),
       dato('Límite', p.manual ? 'fijo (Ajustes)' : 'automático · ' + p.recortes + (p.recortes === 1 ? ' ajuste' : ' ajustes') + ' por ping alto'),
-      dato('Ping que lo controla', p.actual != null ? nf1.format(p.actual) + ' ms' + (p.base != null ? ' · normal ' + nf1.format(p.base) + ' ms' : '') : 'midiendo…', p.actual != null ? clsPing(p.actual) : 'tenue'),
+      dato('Ping que lo controla', p.actual != null ? nf1.format(p.actual) + ' ms' + (p.base != null ? ' · mínimo ' + nf1.format(p.base) + ' ms' : '') : 'midiendo…', p.actual != null ? clsPing(p.actual) : 'tenue'),
+      p.cola != null ? dato('Cola de la red', nf1.format(p.cola) + ' ms · se frena por encima de ' + nf1.format(p.umbral) + ' ms', p.cola > p.umbral ? 'medio-t' : 'ok-t') : null,
       p.ahorro ? dato('Ahorro de datos del celular', p.ahorro, /cortaba|cortó|no se pudo|no lo permite/.test(p.ahorro) ? 'medio-t' : null) : null, partida].filter(Boolean);
   }
   function dibujarPing(cv, serie) {
@@ -1860,16 +1880,17 @@
     if (document.activeElement !== $('aj-tope')) $('aj-tope').value = est.ajustes.topeDescargas > 0 ? est.ajustes.topeDescargas : '';
     document.querySelectorAll('#aj-modo input').forEach((x) => { x.checked = x.value === (est.ajustes.modoRedes || 'rapida'); });
     $('aj-prio').setAttribute('aria-checked', est.ajustes.prioridad !== false ? 'true' : 'false');
+    $('aj-juego-cel').setAttribute('aria-checked', est.ajustes.juegoCelular ? 'true' : 'false');
     $('aj-prio-ahorro').setAttribute('aria-checked', est.ajustes.prioAhorro !== false ? 'true' : 'false');
     const pMod = 'prioridad' in est;
     // Dos redes y Prioridad siguen a mano: el túnel del núcleo los usa aunque falte el módulo.
-    ['aj-tope', 'aj-tope-guardar', 'aj-prio-ahorro', 'aj-prio-d', 'aj-prio-u', 'aj-prio-guardar'].forEach((id) => { $(id).disabled = !pMod; });
+    ['aj-tope', 'aj-tope-guardar', 'aj-prio-ahorro', 'aj-prio-d', 'aj-prio-u', 'aj-prio-guardar', 'aj-juego-cel'].forEach((id) => { $(id).disabled = !pMod; });
     document.querySelectorAll('#aj-modo input').forEach((x) => { x.disabled = !pMod; });
     const pm = est.ajustes.prioManual || {}, cap = est.ajustes.capacidad || {}, jm = aLista(est.ajustes.juegos), pa = est.prioridad && est.prioridad.ahorro;
     if (document.activeElement !== $('aj-prio-d')) $('aj-prio-d').value = pm.d > 0 ? pm.d : '';
     if (document.activeElement !== $('aj-prio-u')) $('aj-prio-u').value = pm.u > 0 ? pm.u : '';
     $('aj-prio-nota').className = pMod ? 'tenue' : 'mal-t';
-    $('aj-prio-nota').textContent = (pMod ? '' : SIN_AJ_PRIO + ' ') + (cap.d > 0 ? 'Velocidad máxima vista con el celular: ' + bits(cap.d) + ' de bajada y ' + bits(cap.u) + ' de subida.' : 'Todavía no se ha medido la velocidad del celular.')
+    $('aj-prio-nota').textContent = (pMod ? '' : sinPrio() + SIN_AJ_PRIO + ' ') + (cap.d > 0 ? 'Velocidad máxima vista con el celular: ' + bits(cap.d) + ' de bajada y ' + bits(cap.u) + ' de subida.' : 'Todavía no se ha medido la velocidad del celular.')
       + (jm.length ? ' Juegos marcados: ' + jm.join(', ') + ' (se quitan con Acciones).' : '');
     $('aj-prio-ahorro-nota').textContent = pa ? 'Última vez: ' + pa + '.' : '';
     $('aj-anclaje').setAttribute('aria-checked', est.ajustes.apagarAnclaje !== false ? 'true' : 'false');
@@ -1921,6 +1942,9 @@
   });
   $('aj-prio').addEventListener('click', async () => {
     try { await api('ajustes', { prioridad: est.ajustes.prioridad === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-juego-cel').addEventListener('click', async () => {
+    try { await api('ajustes', { juegoCelular: !est.ajustes.juegoCelular }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
   });
   $('aj-prio-ahorro').addEventListener('click', async () => {
     try { await api('ajustes', { prioAhorro: est.ajustes.prioAhorro === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
@@ -2018,7 +2042,7 @@
   }, 1000);
   window.addEventListener('resize', () => est && dibujar(est.serieD || [], est.serieU || []));
   // Lo que pueden usar las vistas de ui/vistas/ (solo scripts del mismo origen: la CSP no deja cargar otros).
-  window.TL = Object.freeze({ vista: registrarVista, api, $, h, llenar, etqNivel, btnAcciones, itemsPuerto, pintarRev, pintarRevPanel, apiRev });
+  window.TL = Object.freeze({ vista: registrarVista, api, $, h, llenar, bits, aviso, nf1, hora, etqNivel, btnAcciones, itemsPuerto, pintarRev, pintarRevPanel, apiRev });
   ir('panel');
   if (modoJuego) ponerJuego(true);
   refrescarEstado();

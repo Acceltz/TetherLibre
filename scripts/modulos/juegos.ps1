@@ -179,8 +179,82 @@ function Vivo-Juego($cuerpo) {
     return $null
 }
 
+# Partidas registradas (diagnostico\partidas-resumen*.csv) y, de una partida, el estado de la red minuto a minuto
+# (diagnostico\partidas*.csv). Se leen en un hilo y por el nombre de cada columna: sirven también los archivos de
+# versiones anteriores, que tienen otras columnas.
+function Leer-Partidas {
+    param($sal, [string]$dir, [string]$dirIconos)
+    $lista = New-Object Collections.ArrayList; $iconos = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter 'partidas-resumen*.csv' -ErrorAction SilentlyContinue)) {
+        $cab = $null
+        # Se lee sin bloquear el archivo: el motor sigue anotando la partida mientras tanto.
+        $sr = New-Object IO.StreamReader((New-Object IO.FileStream($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)))
+        try { while ($null -ne ($l = $sr.ReadLine())) {
+            $c = $l.TrimStart([char]0xFEFF).Split(';')
+            if (-not $cab) { $cab = $c; continue }
+            $o = @{}; for ($i = 0; $i -lt $cab.Count -and $i -lt $c.Count; $i++) { $o[$cab[$i]] = $c[$i] }
+            if (-not $o.fin) { continue }
+            if (-not $o.inicio) { $m = 0.0; [void][double]::TryParse([string]$o.minutos, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$m); try { $o.inicio = ([datetime]::ParseExact($o.fin, 'yyyy-MM-dd HH:mm:ss', $null)).AddMinutes(-$m).ToString('yyyy-MM-dd HH:mm:ss') } catch { continue } }
+            [void]$lista.Add($o)
+        } } finally { $sr.Close() }
+    }
+    $r = @($lista | Sort-Object { $_.fin } -Descending | Select-Object -First 200)
+    foreach ($o in $r) {
+        $a = [string]$o.app
+        if ($a -and -not $iconos.ContainsKey($a)) {
+            $png = Join-Path $dirIconos (($a -replace '\.exe$', '') + '.png'); $iconos[$a] = ''
+            if ($a -match '^[A-Za-z0-9 _.()\-]{1,80}\.exe$' -and (Test-Path -LiteralPath $png)) { $iconos[$a] = 'data:image/png;base64,' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($png)) }
+        }
+    }
+    $sal.res = [ordered]@{ lista = $r; iconos = $iconos }
+}
+function Leer-Red-Partida {
+    param($sal, [string]$dir, [string]$inicio, [string]$fin)
+    $desde = [datetime]::ParseExact($inicio, 'yyyy-MM-dd HH:mm:ss', $null); $inv = [Globalization.CultureInfo]::InvariantCulture
+    $min = [ordered]@{}
+    $nums = @('ping_ms', 'cola_ms', 'total_bajada_kbps', 'total_subida_kbps', 'demas_bajada_kbps', 'limite_bajada_kbps')
+    $textos = @('red_juego', 'nombre_red', 'red_demas', 'mas_uso', 'ahorro_celular', 'capacidad_bajada_kbps', 'prioridad')
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter 'partidas*.csv' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike 'partidas-resumen*' -and $_.LastWriteTime -ge $desde })) {
+        $cab = $null; $ix = @{}
+        # Se lee sin bloquear el archivo: el motor sigue anotando la partida mientras tanto.
+        $sr = New-Object IO.StreamReader((New-Object IO.FileStream($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)))
+        try { while ($null -ne ($l = $sr.ReadLine())) {
+            if (-not $cab) { $cab = $l.TrimStart([char]0xFEFF).Split(';'); foreach ($n in $nums + $textos) { $ix[$n] = [array]::IndexOf($cab, $n) }; continue }
+            if ($l.Length -lt 19) { continue }
+            $h = $l.Substring(0, 19); if ([string]::CompareOrdinal($h, $inicio) -lt 0 -or [string]::CompareOrdinal($h, $fin) -gt 0) { continue }
+            $c = $l.Split(';'); $k = $h.Substring(11, 5)
+            $x = $min[$k]; if (-not $x) { $x = @{ ping = (New-Object Collections.ArrayList); cola = (New-Object Collections.ArrayList); perd = 0; n = 0; filas = 0; nl = 0; total_bajada_kbps = 0.0; total_subida_kbps = 0.0; demas_bajada_kbps = 0.0; limite_bajada_kbps = 0.0 }; $min[$k] = $x }
+            $x.filas++
+            foreach ($n in $nums) {
+                $i = $ix[$n]; if ($i -lt 0 -or $i -ge $c.Count) { continue }
+                $t = $c[$i]; $r = 0.0
+                if ($n -eq 'ping_ms' -and $t -eq 'perdido') { $x.perd++; $x.n++; continue }
+                if (-not [double]::TryParse($t, [Globalization.NumberStyles]::Float, $inv, [ref]$r)) { continue }
+                if ($n -eq 'ping_ms') { [void]$x.ping.Add($r); $x.n++ } elseif ($n -eq 'cola_ms') { [void]$x.cola.Add($r) } else { $x[$n] += $r; if ($n -eq 'limite_bajada_kbps') { $x.nl++ } }
+            }
+            foreach ($n in $textos) { $i = $ix[$n]; if ($i -ge 0 -and $i -lt $c.Count -and $c[$i]) { $x[$n] = $c[$i] } }
+        } } finally { $sr.Close() }
+    }
+    $med = { param($l) $o = @($l | Sort-Object); if ($o.Count) { [math]::Round($o[[int][math]::Floor(($o.Count - 1) / 2)], 1) } else { $null } }
+    $sal.res = @(foreach ($k in $min.Keys) {
+        $x = $min[$k]
+        [ordered]@{ minuto = $k; ping = (& $med $x.ping); perdida = $(if ($x.n) { [math]::Round(100 * $x.perd / $x.n, 1) } else { $null }); cola = (& $med $x.cola)
+            bajada = [math]::Round($x.total_bajada_kbps / $x.filas); subida = [math]::Round($x.total_subida_kbps / $x.filas); demas = [math]::Round($x.demas_bajada_kbps / $x.filas)
+            limite = $(if ($x.nl) { [math]::Round($x.limite_bajada_kbps / $x.nl) } else { $null })
+            capacidad = $x.capacidad_bajada_kbps; red = $x.red_juego; nombre = $x.nombre_red; demasPor = $x.red_demas; masUso = $x.mas_uso; ahorro = $x.ahorro_celular; prioridad = $x.prioridad }
+    })
+}
+function Ruta-Partidas($ctx, $q) {
+    $fin = { param($ctx, $sal) if ($sal.error) { Json $ctx @{ error = $sal.error } 500 } else { Json $ctx $sal.res } }
+    if (-not $q['inicio']) { Diferir $ctx ${function:Leer-Partidas} @($DirDiag, $DirIconos) $fin $null; return }
+    $ok = { param($t) [string]$t -match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$' }
+    if (-not (& $ok $q['inicio']) -or -not (& $ok $q['fin'])) { Json $ctx @{ error = 'fecha inválida' } 400; return }
+    Diferir $ctx ${function:Leer-Red-Partida} @($DirDiag, [string]$q['inicio'], [string]$q['fin']) $fin $null
+}
+
 Registrar-Modulo @{
     rutas = @{
+        'GET /api/juegos/partidas' = { param($ctx, $q, $cuerpo) Ruta-Partidas $ctx $q }
         'GET /api/juegos'        = { param($ctx, $q, $cuerpo) Json $ctx (Lista-Juegos) }
         'POST /api/juegos/medir' = { param($ctx, $q, $cuerpo) $x = Medir-Juegos $cuerpo; if ($x) { Json $ctx @{ error = $x } 400 } else { Json $ctx @{ ok = $true } } }
         'POST /api/juegos/vivo'  = { param($ctx, $q, $cuerpo) $x = Vivo-Juego $cuerpo; if ($x) { Json $ctx @{ error = $x } 400 } else { Json $ctx @{ ok = $true } } }

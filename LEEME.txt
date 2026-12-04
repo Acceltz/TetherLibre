@@ -230,55 +230,55 @@ Modo juego    Botón arriba a la derecha: deja una sola vista con el ping de la
               partida, la velocidad y el estado de la conexión, esconde el menú,
               solo muestra avisos de seguridad y de límites, y aplaza la
               revisión completa de seguridad hasta que se apague.
-Prioridad     Con los datos del celular, al abrir un juego en línea (uno conocido,
-del juego     el programa que está al frente con tráfico UDP o uno marcado con
-              Acciones > "Este es mi juego") o con el modo juego, el juego va por
-              una vía directa del cable y las demás aplicaciones quedan con una
-              parte de la velocidad: empieza en el 50 % de la mayor velocidad
-              vista con el celular y se ajusta sola con el ping (si sube, frena
-              más; si se mantiene, suelta). También puede quedar fija en
-              Ajustes. Mientras dura, enciende el Ahorro de datos del celular
-              para frenar sus descargas en segundo plano y lo apaga al terminar;
-              si ese ahorro corta la conexión del PC, lo apaga y no lo vuelve a
-              usar en la sesión. Se suelta 20 s después de cerrar el juego. En
-              Modo juego y en Juegos se ve el estado, el ping que la controla y
-              quién está usando la red; cada ajuste queda en el Registro con la
-              aplicación que estaba descargando. El ping que viene de la red del
-              operador o de la señal no lo puede corregir ningún programa.
-              Cada partida queda registrada aunque la prioridad esté apagada:
-              cada 2 s en diagnostico\partidas.csv (ping, límites, uso y quién
-              más usa la red) y, al terminar, su resumen (mediana, picos,
-              pérdida) en el Registro y en diagnostico\partidas-resumen.csv,
-              para comparar partidas con y sin prioridad.
+Prioridad     Con los datos del celular o solo con Wi-Fi o cable (monitoreo
+del juego     encendido), al abrir un juego en línea (uno conocido, el programa
+              que está al frente con tráfico UDP —salvo torrents— o uno marcado
+              con Acciones > "Este es mi juego") o con el modo juego, el juego
+              va por una vía directa y, si las demás aplicaciones comparten su
+              red, quedan con el 85 % de la velocidad de esa red y se frenan
+              apenas sube el ping del juego. El ping es ICMP, varias veces por
+              segundo, a 1.1.1.1, a 8.8.8.8 y al servidor de la partida si
+              responde: lo que pasa del mínimo de los últimos 2 min es la cola
+              de la red; si pasa de su umbral (entre 15 y 30 ms) o se pierden
+              dos paquetes, las demás aplicaciones quedan con una parte de lo
+              que estaban usando, y se sueltan de a poco cuando la cola vuelve a
+              lo normal. También puede quedar fija en Ajustes. En toda partida
+              por el celular se enciende su Ahorro de datos (frena sus
+              descargas en segundo plano) y se apaga al terminar; si corta la
+              conexión del PC, se apaga y no se vuelve a usar en la sesión. Se
+              suelta 20 s después de cerrar el juego. El ping que viene de la
+              red del operador o de la señal no lo puede corregir ningún
+              programa. Cada partida queda registrada aunque la prioridad esté
+              apagada, en Juegos > Partidas (con el icono del juego): su ping,
+              la red por la que fue y, con "Ver la red", minuto a minuto el
+              ping, la cola, la velocidad usada del total y quién más usaba la
+              red. Los datos quedan en diagnostico\partidas.csv y
+              partidas-resumen.csv.
 Dos redes    Con los datos del celular y además un Wi-Fi o cable con internet,
-              TetherLibre mide las dos cada 3 s (retardo, variación y pérdida,
-              con menos de 1 KB por medición; cada 1,5 s en partida) y las
-              reparte según Ajustes > Reparto. "La más rápida" (de fábrica): el
-              juego y las descargas van juntos por la red de mayor velocidad
-              vista y el limitador frena las descargas apenas sube el retardo
-              del juego; la otra red queda de respaldo si la rápida se cae.
-              "Separadas": el juego por la más estable y las demás
-              aplicaciones por la otra, para que nada comparta la cola del
-              juego. Solo cambia la red del juego si la
-              otra es claramente mejor durante 15 s seguidos y no antes de
-              10 min del último cambio. Durante la partida la red del juego
-              queda fija (cambiar de red cambia la IP y el juego se
-              desconecta); solo pasa a la otra si la suya se cae del todo, y
-              vuelve a elegir al terminar. Los torrents van por el Wi-Fi o
-              cable, que es la red rápida, y si se cae siguen por el celular
-              (salvo que apagues "Torrent por el celular"). Las descargas solo
-              pasan a la red del juego si la otra lleva 30 s sin responder, y
-              al cambiar de red sus conexiones abiertas se reabren por la
-              nueva. Durante la partida, las descargas que salen por el Wi-Fi
-              tienen un tope (100 Mb/s; se cambia en Ajustes) para no cargar el
-              PC ni el router; si comparten la red del juego, se frenan según
-              su retardo. Si pusiste un límite de datos al celular y se
-              alcanza, las demás aplicaciones pasan al Wi-Fi. Con las redes separadas no
-              hace falta frenar a nadie; si el juego va por el celular, se
-              enciende el Ahorro de datos del celular durante la partida. Se
-              apaga en Ajustes > Dos redes. Con el juego por el Wi-Fi, las
-              demás aplicaciones usan los datos del celular. La medición es el
-              retardo de una petición web completa, no el ping del juego.
+              TetherLibre mide las dos con ping ICMP y las reparte según
+              Ajustes > Reparto. "Automático" (de fábrica): las descargas van
+              por la red más rápida y el juego por la más estable; durante la
+              partida las descargas pasan a la otra red y vuelven al terminar.
+              "Compartir": el juego y las descargas van juntos por la red más
+              rápida y el limitador frena las descargas apenas sube el ping del
+              juego. "Separadas": el juego por la más estable y lo demás siempre
+              por la otra. "Celular solo para el juego": el juego va siempre
+              por el celular y todo lo demás por el Wi-Fi o cable, así ningún
+              otro equipo de la casa comparte la red del juego. Si otro equipo
+              de la casa está llenando el Wi-Fi (su cola sube con este PC casi
+              sin tráfico), avisa y la próxima partida va por el celular.
+              Durante la partida la red del juego queda fija (cambiar de red
+              cambia la IP y el juego se desconecta); solo pasa a la otra si la
+              suya se cae del todo, y las descargas nunca van a la red caída.
+              Al cambiar de red, solo las conexiones que están descargando se
+              reabren por la nueva; las del juego nunca se tocan. Si pusiste un
+              límite de datos al celular y se alcanza, las demás aplicaciones
+              pasan al Wi-Fi. Las descargas por el Wi-Fi durante la partida no
+              tienen tope, salvo que pongas uno en Ajustes.
+Medir         En Panel > Medir velocidad se mide la bajada y la subida de una
+velocidad     red sola (el Wi-Fi o cable, el celular o la que usa el PC) contra
+              speed.cloudflare.com, en unos 15 s. La del Wi-Fi queda guardada
+              con su nombre y es la que usa el limitador.
 Ajustes       Monitoreo de red, modo discreto, DNS cifrado, tema claro u oscuro,
               iniciar con Windows, columnas de las tablas, acceso directo,
               historial y cierre. En todas las tablas: clic en un título para
