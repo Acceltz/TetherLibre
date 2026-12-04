@@ -6,10 +6,26 @@ $rev = Join-Path $app ('diagnostico\revision ' + (Get-Date).ToString('yyyy-MM-dd
 New-Item -ItemType Directory -Force $rev | Out-Null
 Start-Transcript -Path (Join-Path $rev 'reparacion.txt') -Force | Out-Null
 
-function Detener-Todo {
+function Detener-Todo([string]$clave) {
+    # Primero se le pide al motor que se cierre: así cierra sing-box por las buenas (matarlo deja el controlador del
+    # adaptador a medias). Si no se cierra en 15 s, se cierra a la fuerza como antes. Desde 10q puede venir del lanzador.
+    $motor = { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { ($_.CommandLine -like '*TetherLibre\scripts\servidor.ps1*' -or $_.CommandLine -like '*TetherLibre\lanzador.ps1*') -and $_.ProcessId -ne $PID }) }
+    $vivos = & $motor
+    if ($vivos.Count) {
+        $claves = @($clave) + @($vivos | ForEach-Object { if ($_.CommandLine -match '-Token (\S+)') { $Matches[1] } })
+        $claves += @(Get-ChildItem -Path "$env:SystemDrive\Users\*\AppData\Local\TetherLibre\sesion.json" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending |
+            ForEach-Object { try { [string](Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).token } catch { } })
+        foreach ($k in @($claves | Where-Object { $_ } | Select-Object -Unique -First 3)) {
+            try {
+                Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47800/api/salir' -Headers @{ Authorization = "Bearer $k" } -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
+                '  se pidió al motor que se cierre'
+                for ($i = 0; $i -lt 30 -and (& $motor).Count; $i++) { Start-Sleep -Milliseconds 500 }
+                break
+            } catch { }
+        }
+    }
     Get-Process TetherLibre -ErrorAction SilentlyContinue | ForEach-Object { "  ventana cerrada: PID $($_.Id)"; Stop-Process -Id $_.Id -Force }
-    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*TetherLibre\scripts\servidor.ps1*' -and $_.ProcessId -ne $PID } |
-        ForEach-Object { "  motor detenido: PID $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force }
+    & $motor | ForEach-Object { "  motor detenido: PID $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force }
     Get-Process sing-box -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app*" } | ForEach-Object { "  sing-box detenido: PID $($_.Id)"; Stop-Process -Id $_.Id -Force }
 }
 
@@ -41,7 +57,7 @@ elseif ($listo) { "  el motor abrió su puerto a los $i s" }
 else { "  el motor no abrió su puerto en 45 s" }
 Start-Sleep -Seconds 3
 Copy-Item (Join-Path $app 'diagnostico\estado.json') (Join-Path $rev 'estado-prueba.json') -Force -ErrorAction SilentlyContinue
-Detener-Todo
+Detener-Todo $tok
 Start-Sleep -Seconds 2
 
 '4. Instalando la versión nueva'

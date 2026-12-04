@@ -92,9 +92,9 @@ $E.monitorEspera = (Get-Date).AddSeconds(-1); $E.bloqueoTun = (Get-Date).AddSeco
 Ver 'el aviso sigue mientras el adaptador no vuelva a funcionar' ((Aviso-Tun) -like 'Windows no deja*') ''
 Monitor
 Ver 'pasada la espera vuelve a intentar el monitoreo' ($script:nPc -eq $n0 + 1 -and $Proc.modo -eq 'monitor') "inicios $($script:nPc - $n0)"
-$E.bloqueoTun = (Get-Date).AddMinutes(2); $Proc.inicioPc = (Get-Date).AddSeconds(-16); $script:ev.Clear()
+$E.bloqueoTun = (Get-Date).AddMinutes(2); $Proc.inicioPc = (Get-Date).AddSeconds(-21); $E.apiLista = $true; $script:ev.Clear()
 Monitor
-Ver 'monitoreo funcionando 15 s quita el bloqueo' ($E.bloqueoTun -eq [datetime]::MinValue -and ($script:ev -join '|') -like '*volvió a funcionar*') ($script:ev -join '|')
+Ver 'monitoreo funcionando 20 s con la API respondiendo quita el bloqueo' ($E.bloqueoTun -eq [datetime]::MinValue -and ($script:ev -join '|') -like '*volvió a funcionar*') ($script:ev -join '|')
 
 # 4) adb que no ve el celular
 $script:nAdb = 0

@@ -29,7 +29,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.04.1'
-$RevServidor = '10q'
+$RevServidor = '10r'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -75,7 +75,7 @@ $Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [date
 $Ses  = @{ usuario = $null; clave = $null; api = $null }
 $T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
 $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
-           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); actError = ''; confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
@@ -293,6 +293,28 @@ public static class TrabajoTL {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string n);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr j, int c, IntPtr i, uint l);
     [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
+    [DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint evento, uint grupo);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool SetHandleInformation(IntPtr h, uint mascara, uint banderas);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcess(string app, System.Text.StringBuilder linea, IntPtr pa, IntPtr ta, bool heredar, uint banderas, IntPtr entorno, string carpeta, ref Inicio si, out Info pi);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Inicio { public int cb; public string r, escritorio, titulo; public int x, y, ancho, alto, cx, cy, relleno, banderas; public short ventana, r2; public IntPtr r3, entrada, salida, error; }
+    [StructLayout(LayoutKind.Sequential)] struct Info { public IntPtr proceso, hilo; public int pid, tid; }
+    // sing-box queda en su propio grupo (CREATE_NEW_PROCESS_GROUP) de la consola del motor, con su salida en archivos: así
+    // Parar le manda Ctrl+Break solo a él y cierra el adaptador como corresponde (matarlo deja el controlador a medias).
+    public static int Lanzar(string exe, string args, string carpeta, string salida, string errores) {
+        using (var o = new System.IO.FileStream(salida, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite))
+        using (var e = new System.IO.FileStream(errores, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite)) {
+            IntPtr ho = o.SafeFileHandle.DangerousGetHandle(), he = e.SafeFileHandle.DangerousGetHandle();
+            SetHandleInformation(ho, 1, 1); SetHandleInformation(he, 1, 1);
+            var si = new Inicio(); si.cb = Marshal.SizeOf(typeof(Inicio)); si.banderas = 0x100; si.salida = ho; si.error = he;
+            Info pi;
+            if (!CreateProcess(exe, new System.Text.StringBuilder("\"" + exe + "\" " + args), IntPtr.Zero, IntPtr.Zero, true, 0x200, IntPtr.Zero, carpeta, ref si, out pi))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            CloseHandle(pi.hilo); CloseHandle(pi.proceso);
+            return pi.pid;
+        }
+    }
+    public static bool Parar(int pid) { return GenerateConsoleCtrlEvent(1, (uint)pid); }
     [StructLayout(LayoutKind.Sequential)] struct Basico { public long a; public long b; public uint Banderas; public UIntPtr c; public UIntPtr d; public uint e; public UIntPtr f; public uint g; public uint h; }
     [StructLayout(LayoutKind.Sequential)] struct Contadores { public ulong a, b, c, d, e, f; }
     [StructLayout(LayoutKind.Sequential)] struct Extendido { public Basico B; public Contadores C; public UIntPtr m1, m2, m3, m4; }
@@ -683,7 +705,7 @@ function Probar-Canal {
 function Ajustes-Fabrica {
     $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true
               dominiosBloq = @(); limiteCel = @{ dia = 0; mes = 0; corte = 1; accion = 'avisar' }; limitesApp = @{}; alertaNueva = $true; torrent = (Torrent-Valido $null)
-              prioridad = $true; prioAhorro = $true; prioManual = @{ d = 0; u = 0 }; juegos = @(); noJuegos = @(); capacidad = @{ d = 0; u = 0 }; dosRedes = $true; topeDescargas = 0; topeVer = 2; capVer = 2; capacidadWifi = @{ d = 0; u = 0 }; capWifiRed = @{}; modoRedes = 'rapida'; juegoCelular = $false }
+              prioridad = $true; prioAhorro = $true; prioManual = @{ d = 0; u = 0 }; juegos = @(); noJuegos = @(); capacidad = @{ d = 0; u = 0 }; dosRedes = $true; topeDescargas = 0; topeVer = 2; capVer = 2; capacidadWifi = @{ d = 0; u = 0 }; capWifiRed = @{}; modoRedes = 'rapida'; juegoCelular = $false; redApps = @{} }
     foreach ($mod in @($Modulos.Values)) { if ($mod.fabrica) { foreach ($c in @($mod.fabrica.Keys)) { if (-not $r.ContainsKey($c)) { $r[$c] = $mod.fabrica[$c] } } } }
     return $r
 }
@@ -714,6 +736,8 @@ function Cargar-Ajustes {
         if ($a.noJuegos) { $r.noJuegos = @($a.noJuegos | Where-Object { Nombre-Valido $_ } | Select-Object -Unique -First 100) }
         if (@('rapida', 'compartir', 'separar') -contains [string]$a.modoRedes) { $r.modoRedes = [string]$a.modoRedes }
         if ($a.ContainsKey('juegoCelular')) { $r.juegoCelular = [bool]$a.juegoCelular }
+        # Red que el usuario eligió para programas concretos: «celular» o «wifi» (Wi-Fi o cable).
+        if ($a.redApps -is [hashtable]) { foreach ($k in @($a.redApps.Keys | Select-Object -First 200)) { if ((Nombre-Valido $k) -and @('celular', 'wifi') -contains [string]$a.redApps[$k]) { $r.redApps[$k] = [string]$a.redApps[$k] } } }
         # Velocidad de cada Wi-Fi por su nombre, medida con «Medir velocidad».
         if ($a.capWifiRed -is [hashtable]) { foreach ($k in @($a.capWifiRed.Keys | Select-Object -First 30)) { $x = Cap-Valida $a.capWifiRed[$k]; if ($x -and $k.Length -le 64) { $r.capWifiRed[$k] = $x } } }
         if ($a.capacidadWifi -is [hashtable]) { $d = 0.0; $u = 0.0; [void][double]::TryParse([string]$a.capacidadWifi.d, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d); [void][double]::TryParse([string]$a.capacidadWifi.u, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$u); $r.capacidadWifi = @{ d = [math]::Max(0.0, $d); u = [math]::Max(0.0, $u) } }
@@ -800,7 +824,7 @@ function Config-PC([string]$modo) {
     $api = @{ clash_api = @{ external_controller = "127.0.0.1:$PuertoApi"; secret = $Ses.api; access_control_allow_origin = @($OrigenUI) } }
     $PuertosMedir.Clear()
     if ($modo -eq 'monitor') {
-        $Red2.aplicado = @{}
+        $Red2.aplicado = @{}; $Red2.appSel = @()
         # Solo observar: todo sale por la red normal del PC (Wi-Fi o cable) y el DNS no se toca. Con el regulador del Wi-Fi,
         # las descargas pasan por el selector «masivo», que en partida las manda al regulador; el juego, el UDP y el ping van
         # siempre directo.
@@ -894,6 +918,31 @@ function Config-PC([string]$modo) {
     [void]$salidas.Add(@{ type = 'direct'; tag = 'local' })
     $Red2.aplicado = @{ juego = $defJ; masivo = $defM; descarga = $defD }
     $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ -and @($Ajustes.noJuegos) -notcontains $_ } | Select-Object -Unique)
+    # Red elegida por el usuario para programas concretos (Aplicaciones › acciones), antes que juego, QUIC y torrents. Con
+    # una sola red no hay nada que elegir. Va por selectores propios: si la red elegida se cae, Revisar-Redes los pasa a la
+    # otra. Un juego usa la vía directa (sin regulador) de la red elegida.
+    $Red2.appSel = @()
+    # Con el tope de datos del celular alcanzado, lo fijado al celular arranca por el Wi-Fi (Revisar-Redes lo devuelve).
+    $tope = [bool]((Get-Command Limite-Alcanzado -ErrorAction SilentlyContinue) -and (Limite-Alcanzado))
+    $tpx = if ($alt -and $Ajustes.torrentCel -eq $false) { @(Programas-Torrent) } else { @() }
+    if ($alt) {
+        foreach ($red in @('celular', 'wifi')) {
+            $elegidas = @($Ajustes.redApps.Keys | Where-Object { $Ajustes.redApps[$_] -eq $red } | Sort-Object)
+            # Con «no permitir torrents por el celular», un programa de torrents no se fija a ninguna red: sigue su regla
+            # (fijado al Wi-Fi, su respaldo sería el celular).
+            if ($Ajustes.torrentCel -eq $false) { $elegidas = @($elegidas | Where-Object { $tpx -notcontains $_ }) }
+            foreach ($juego in @($false, $true)) {
+                $apps = [object[]]@($elegidas | Where-Object { ($jg -contains $_) -eq $juego })
+                if (-not $apps.Count) { continue }
+                $cel = if ($juego) { 'celular-directo' } else { 'celular' }; $wif = if ($juego) { 'wifi' } else { $tagW }
+                $sel = "app-$red$(if ($juego) { '-juego' })"; $pref = if ($red -eq 'wifi') { $wif } else { $cel }; $otra = if ($red -eq 'wifi') { $cel } else { $wif }
+                $def = if ($red -eq 'celular' -and $tope) { $otra } else { $pref }
+                [void]$salidas.Add(@{ type = 'selector'; tag = $sel; outbounds = @($pref, $otra); default = $def; interrupt_exist_connections = $false })
+                [void]$reglas.Add(@{ process_name = $apps; action = 'route'; outbound = $sel })
+                $Red2.aplicado[$sel] = $def; $Red2.appSel += , @{ sel = $sel; red = $red; pref = $pref; otra = $otra; juego = $juego }
+            }
+        }
+    }
     [void]$reglas.Add(@{ process_name = $jg; action = 'route'; outbound = 'juego' })
     # QUIC y torrents son UDP pero son descargas: van con lo demás (o por la otra red).
     [void]$reglas.Add(@{ network = 'udp'; port = 443; action = 'route'; outbound = 'masivo' })
@@ -919,25 +968,47 @@ function Config-PC([string]$modo) {
 function Iniciar-PC([string]$modo) {
     if (-not (Verificar-Paquete 'win')) { throw 'sing-box.exe no pasó la verificación de integridad.' }
     $ruta = Join-Path $DirDatos "pc-$modo.json"
+    if ($modo -eq 'celular') { $E.redAppsPend = $false }
     Iniciar-Puente $modo
     Escribir-Texto $ruta (Config-PC $modo)
     $Proc.modo = $modo; $Proc.inicioPc = Get-Date
-    $Proc.pc = Start-Process -FilePath $SbExe -ArgumentList "run -c `"$ruta`"" -NoNewWindow -PassThru `
-        -RedirectStandardOutput (Join-Path $DirLog 'pc.log') -RedirectStandardError (Join-Path $DirLog 'pc-errores.log')
-    $null = $Proc.pc.Handle; Unir-Grupo $Proc.pc
+    $Proc.pc = $null; $E.apiLista = $false; $E.apiProx = [datetime]::MinValue
+    # En Windows, en su propio grupo para poder cerrarlo con Ctrl+Break (Detener-PC); si no se puede, como antes.
+    if ($TrabajoListo -and $IsWindows -ne $false) {
+        $id = 0; try { $id = [TrabajoTL]::Lanzar($SbExe, "run -c `"$ruta`"", $Raiz, (Join-Path $DirLog 'pc.log'), (Join-Path $DirLog 'pc-errores.log')) } catch { }
+        # Si ya terminó (p. ej. error en la configuración) no se lanza otro: queda como terminado y su registro lo explica.
+        if ($id) { $Proc.pcGrupo = $id; try { $Proc.pc = [Diagnostics.Process]::GetProcessById($id) } catch { $Proc.pc = [pscustomobject]@{ Id = $id; HasExited = $true; Handle = $null } } }
+    }
+    if (-not $Proc.pc) {
+        $Proc.pc = Start-Process -FilePath $SbExe -ArgumentList "run -c `"$ruta`"" -NoNewWindow -PassThru `
+            -RedirectStandardOutput (Join-Path $DirLog 'pc.log') -RedirectStandardError (Join-Path $DirLog 'pc-errores.log')
+    }
+    try { $null = $Proc.pc.Handle } catch { }; Unir-Grupo $Proc.pc
     $T.ultU = $null; $T.ultD = $null; $T.ultT = Get-Date; $E.conns = @{}
 }
 
 function Detener-PC {
     # Se espera (hasta 5 s) a que sing-box termine de verdad: abrir el adaptador nuevo mientras el anterior aún se cierra
     # puede dejar el controlador de Windows (Wintun) a medio descargar.
-    $viejos = @()
+    $viejos = @(); $grupo = [int]$Proc.pcGrupo
     if ($Proc.pc -and -not $Proc.pc.HasExited) { $viejos += $Proc.pc }
-    $Proc.pc = $null; $Proc.modo = $null
+    $Proc.pc = $null; $Proc.modo = $null; $Proc.pcGrupo = 0
     Parar-Puente
+    $ids = @($viejos | ForEach-Object { $_.Id })
     $viejos += @(Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($DirBin, [StringComparison]::OrdinalIgnoreCase) })
-    foreach ($p in $viejos) { try { Stop-Process -Id $p.Id -Force } catch { } }
+        Where-Object { $_.Path -and $_.Path.StartsWith($DirBin, [StringComparison]::OrdinalIgnoreCase) -and $ids -notcontains $_.Id })
+    # Primero Ctrl+Break (sing-box cierra el adaptador por su cuenta) y hasta 5 s para que termine; si no, a la fuerza.
+    # Solo al lanzado en su propio grupo; si todavía abría el adaptador (sin API), sing-box necesita hasta 10 s para rendirse.
+    $suave = @(); foreach ($p in $viejos) { try { if ($grupo -and $p.Id -eq $grupo -and $TrabajoListo -and [TrabajoTL]::Parar($p.Id)) { $suave += $p } } catch { } }
+    # sing-box se da hasta 10 s para cerrar; lo normal es 1 s. Un sing-box que no es de este motor (p. ej. del motor
+    # anterior, que aún lo está cerrando por las buenas) también se espera mientras ese motor siga vivo.
+    $ajenos = @($viejos | Where-Object { $suave -notcontains $_ -and -not $_.HasExited })
+    if ($ajenos.Count -and $IsWindows -ne $false) {
+        try { if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*\scripts\servidor.ps1*' -or $_.CommandLine -like '*\TetherLibre\lanzador.ps1*') }).Count) { $suave += $ajenos } } catch { }
+    }
+    $hasta = (Get-Date).AddSeconds(12)
+    foreach ($p in $suave) { $ms = [int]($hasta - (Get-Date)).TotalMilliseconds; if ($ms -gt 0) { try { [void]$p.WaitForExit($ms) } catch { } } }
+    foreach ($p in $viejos) { try { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } } catch { } }
     $hasta = (Get-Date).AddSeconds(5)
     foreach ($p in $viejos) { $ms = [int]($hasta - (Get-Date)).TotalMilliseconds; if ($ms -gt 0) { try { [void]$p.WaitForExit($ms) } catch { } } }
 }
@@ -945,7 +1016,15 @@ function Detener-PC {
 function Revisar-Tun([string]$errores) {
     # Error 654 de Windows: no deja crear el adaptador (Wintun) mientras el controlador anterior sigue en memoria. Reintentar
     # cada 30 s no sirve; se espera 3 min entre intentos y se avisa que hay que reiniciar Windows.
-    if ($errores -notmatch 'anterior del controlador|previous version of the driver|prior unload') { return $false }
+    # Sin ese texto, tres arranques seguidos en que el adaptador no abre a tiempo reciben el mismo trato.
+    if ($errores -notmatch 'anterior del controlador|previous version of the driver|prior unload') {
+        if ($errores -notmatch 'open interface take too much time') { $E.tunFallos = 0; return $false }
+        $E.tunFallos = [int]$E.tunFallos + 1
+        if ($E.tunFallos -lt 3) { return $false }
+        $E.bloqueoTun = (Get-Date).AddMinutes(3)
+        $E.tunMsg = 'Windows no logra abrir el adaptador de TetherLibre (3 intentos seguidos). Reinicia Windows. Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos.'
+        return $true
+    }
     $E.bloqueoTun = (Get-Date).AddMinutes(3)
     $E.tunMsg = 'Windows no deja crear el adaptador de TetherLibre: el controlador anterior sigue en memoria. Reinicia Windows. Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos.'
     return $true
@@ -956,6 +1035,7 @@ function Ultimas-Lanzador { try { return @([IO.File]::ReadAllLines((Join-Path $D
 function Aviso-Tun { if ($E.bloqueoTun -ne [datetime]::MinValue) { return $E.tunMsg }; return '' }
 
 function Tun-Funciona {
+    $E.tunFallos = 0
     if ($E.bloqueoTun -eq [datetime]::MinValue) { return }
     $E.bloqueoTun = [datetime]::MinValue; Evento 'info' 'El adaptador de TetherLibre volvió a funcionar'
 }
@@ -1070,7 +1150,10 @@ function Dueno-Puerto([string]$red, [string]$puerto) {
 }
 
 function Medir {
-    try { $snap = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { return }
+    # Sin sing-box, o mientras arranca, Windows tarda hasta 2 s en rechazar la conexión: se reintenta cada 3 s, no en cada vuelta.
+    if (-not $Proc.pc -or $Proc.pc.HasExited -or (-not $E.apiLista -and (Get-Date) -lt $E.apiProx)) { return }
+    try { $snap = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { $E.apiLista = $false; $E.apiProx = (Get-Date).AddSeconds(3); return }
+    $E.apiLista = $true
     Asegurar-Dia
     $ahora = Get-Date
     $nuevo = @{}; $su = 0.0; $sd = 0.0; $porApp = @{}; $protoNuevo = @{}; $appNuevo = @{}; $porSal = @{}; $saltoU = 0.0; $saltoD = 0.0
@@ -1408,9 +1491,11 @@ function Lista-Apps([string]$rango = 'hoy') {
         [void]$r.Add([ordered]@{ app = $k; ruta = [string]$tabla[$k].r; u = [double]$tabla[$k].u; d = [double]$tabla[$k].d
                                  activas = [int]$activas[$k]; bloqueada = ($bloq -contains $k)
                                  cel = $(if ($Datos.dia.appsCel[$k]) { [double]$Datos.dia.appsCel[$k].u + [double]$Datos.dia.appsCel[$k].d } else { 0 })
-                                 limite = $(if ($Ajustes.limitesApp -and $Ajustes.limitesApp.ContainsKey($k)) { [double]$Ajustes.limitesApp[$k] } else { $null }); limitada = $E.bloqueoLimite.ContainsKey($k) })
+                                 limite = $(if ($Ajustes.limitesApp -and $Ajustes.limitesApp.ContainsKey($k)) { [double]$Ajustes.limitesApp[$k] } else { $null }); limitada = $E.bloqueoLimite.ContainsKey($k)
+                                 red = $(if ($Ajustes.redApps -and $Ajustes.redApps.ContainsKey($k)) { [string]$Ajustes.redApps[$k] } else { '' }) })
     }
-    foreach ($b in $bloq) { if (-not $tabla.ContainsKey($b)) { [void]$r.Add([ordered]@{ app = $b; ruta = ''; u = 0; d = 0; activas = 0; bloqueada = $true }) } }
+    foreach ($b in $bloq) { if (-not $tabla.ContainsKey($b)) { [void]$r.Add([ordered]@{ app = $b; ruta = ''; u = 0; d = 0; activas = 0; bloqueada = $true; red = $(if ($Ajustes.redApps -and $Ajustes.redApps.ContainsKey($b)) { [string]$Ajustes.redApps[$b] } else { '' }) }) } }
+    foreach ($k in @(if ($Ajustes.redApps) { $Ajustes.redApps.Keys })) { if (-not $tabla.ContainsKey($k) -and $bloq -notcontains $k) { [void]$r.Add([ordered]@{ app = $k; ruta = ''; u = 0; d = 0; activas = 0; bloqueada = $false; red = [string]$Ajustes.redApps[$k] }) } }
     return , @($r | Sort-Object { - ($_.u + $_.d) })
 }
 
@@ -1654,6 +1739,26 @@ function Accion($c) {
         'cortar-app' {
             $n = 0; foreach ($x in @($E.snap | Where-Object { $_.app -eq $app })) { try { [void](Clash 'DELETE' "/connections/$($x.id)"); $n++ } catch { } }
             return @{ ok = $true; cortadas = $n }
+        }
+        'red-app' {
+            # Red elegida para un programa: se aplica rehaciendo la conexión (nunca en plena partida: queda para cuando termine).
+            if (-not (Nombre-Valido $app) -or (Protegido $app)) { throw 'Nombre de programa no válido.' }
+            $red = [string]$c.red
+            if ($red -and @('celular', 'wifi') -notcontains $red) { throw 'Red no válida.' }
+            if ($red -eq [string]$Ajustes.redApps[$app]) { return @{ ok = $true; cuando = '' } }
+            if ($red) { if (-not $Ajustes.redApps.ContainsKey($app) -and $Ajustes.redApps.Count -ge 200) { throw 'Límite de 200 programas.' }; $Ajustes.redApps[$app] = $red }
+            else { $Ajustes.redApps.Remove($app) }
+            $nota = if ($red -and $Ajustes.torrentCel -eq $false -and @(Programas-Torrent) -contains $app) { '. Es un programa de torrents y no permites torrents por el celular: mientras sea así sigue la regla de los torrents' }
+            elseif ($red -and (@(@($ProcesosJuego.Keys) + @($Ajustes.juegos)) -contains $app) -and @($Ajustes.noJuegos) -notcontains $app) { '. Es un juego: el reparto de las descargas no lo tiene en cuenta y el limitador puede no frenarlas en esa red' } else { '' }
+            Evento 'info' $(if ($red) { "$app irá siempre por $(if ($red -eq 'wifi') { 'el Wi-Fi o cable' } else { 'los datos del celular' }) (si esa red se cae, por la otra)$nota" } else { "$app vuelve a la red que elija TetherLibre" })
+            Guardar-Ajustes
+            $cuando = if (-not $Ajustes.dosRedes -or -not $Modulos.Contains('prioridad')) { 'cuando actives «Dos redes» en Ajustes' } else { 'al conectar las dos redes' }
+            if ($Proc.modo -eq 'celular' -and $Red2.iface) {
+                if ($Prio.partidaDesde) { $E.redAppsPend = $true; $cuando = 'al terminar la partida' }
+                elseif ($S.fase -eq 'conectado') { Reaplicar; $cuando = 'ya' }
+                else { $E.redAppsPend = $true; $cuando = 'en cuanto termine de conectar' }
+            }
+            return @{ ok = $true; cuando = $cuando }
         }
         'limite-app' {
             if (-not (Nombre-Valido $app)) { throw 'Nombre de programa no válido.' }
@@ -2489,9 +2594,20 @@ function Arq([string]$abi) {
 function Monitor {
     # Monitoreo con la red normal del PC mientras los datos del celular están apagados.
     if (-not $Ajustes.monitoreo) { return }
-    if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'monitor') { if (((Get-Date) - $Proc.inicioPc).TotalSeconds -ge 15) { Tun-Funciona }; return }
+    if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'monitor') {
+        $edad = ((Get-Date) - $Proc.inicioPc).TotalSeconds
+        if ($E.apiLista -and $edad -ge 20) { Tun-Funciona }
+        # Vivo pero sin responder en 45 s: el adaptador no abrió. Se cierra y se trata como arranque fallido.
+        elseif (-not $E.apiLista -and $edad -ge 45) {
+            $u = Ultimas 'pc-errores.log'; Detener-PC
+            if (Revisar-Tun $u) { Evento 'error' $E.tunMsg; $E.monitorEspera = $E.bloqueoTun; return }
+            Evento 'error' "El monitoreo de red no abrió el adaptador en 45 s; se reintenta en 30 s. $u"; $E.monitorEspera = (Get-Date).AddSeconds(30)
+        }
+        return
+    }
     if ((Get-Date) -lt $E.monitorEspera -or (Get-Date) -lt $E.bloqueoTun) { return }
-    if ($Proc.modo -eq 'monitor' -and $Proc.pc -and $Proc.pc.HasExited -and ((Get-Date) - $Proc.inicioPc).TotalSeconds -lt 15) {
+    # sing-box se rinde con el adaptador a los 15 s: una caída en el primer minuto es un arranque fallido.
+    if ($Proc.modo -eq 'monitor' -and $Proc.pc -and $Proc.pc.HasExited -and ((Get-Date) - $Proc.inicioPc).TotalSeconds -lt 60) {
         $u = Ultimas 'pc-errores.log'
         if (Revisar-Tun $u) { Evento 'error' $E.tunMsg; $Proc.pc = $null; $Proc.modo = $null; $E.monitorEspera = $E.bloqueoTun; return }
         Evento 'error' "El monitoreo de red se cerró al arrancar; se reintenta en 30 s. $u"
@@ -2580,6 +2696,7 @@ function Reactivar-Pendientes {
 
 function Paso {
     Bloquear-AnclajeWindows; Reactivar-Pendientes
+    if ($E.redAppsPend -and -not $Prio.partidaDesde -and $S.fase -eq 'conectado') { $E.redAppsPend = $false; Reaplicar }
     if (-not $S.quiere) {
         if ($S.fase -ne 'detenido' -and $S.fase -ne 'error') { Detener-Todo; Fase 'detenido' 'Datos del celular apagados'; Evento 'info' 'Datos del celular apagados' }
         elseif ($S.fase -eq 'error' -and $S.mensaje -eq $E.tunMsg) { Fase 'detenido' 'Datos del celular apagados' }
@@ -2660,7 +2777,7 @@ function Paso {
         }
         'canal' {
             if (Probar-Canal) {
-                if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'celular') { Conectado }
+                if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'celular') { if ($E.apiLista) { Conectado } else { Fase 'iniciando' 'Esperando la conexión del PC' } }
                 else { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Pasando el PC a los datos del celular' }
                 return
             }
@@ -2672,7 +2789,7 @@ function Paso {
             $ok = $false
             try { [void](Clash 'GET' '/version'); $ok = $true } catch { }
             if ($ok) { Conectado; return }
-            if (((Get-Date) - $S.cambio).TotalSeconds -gt 20) { throw 'La conexión del PC no respondió a tiempo.' }
+            if (((Get-Date) - $S.cambio).TotalSeconds -gt 20) { $u = Ultimas 'pc-errores.log'; Detener-PC; if (Revisar-Tun $u) { throw $E.tunMsg }; throw "La conexión del PC no respondió a tiempo. $u" }
         }
         'conectado' {
             if (-not $Proc.pc -or $Proc.pc.HasExited) { Evento 'aviso' "La conexión del PC se cerró; se reinicia. $(Ultimas 'pc-errores.log')"; Iniciar-PC 'celular'; Fase 'iniciando' 'Reiniciando la conexión del PC'; return }
@@ -2706,6 +2823,13 @@ function Resumen-Trafico {
 
 function Escribir-Diagnostico {
     # Estado legible para soporte en la carpeta del programa (sin claves, tokens ni seriales).
+    # La ventana ya no es administrador: anota en %LOCALAPPDATA%; se copia aquí cuando cambia (las últimas 200 líneas).
+    try {
+        $lv = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'TetherLibre\app.log' }
+        # Elevado con otra cuenta de administrador, el de la ventana está en otro perfil: el más reciente.
+        if (-not $lv -or -not (Test-Path -LiteralPath $lv)) { $lv = @(Get-ChildItem -Path "$env:SystemDrive\Users\*\AppData\Local\TetherLibre\app.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | ForEach-Object { $_.FullName })[-1] }
+        if ($lv -and (Test-Path -LiteralPath $lv)) { $tv = (Get-Item -LiteralPath $lv).LastWriteTime; if ($tv -ne $E.ventanaLogT) { [IO.File]::WriteAllLines((Join-Path $DirDiag 'app-ventana.log'), [string[]]@([IO.File]::ReadAllLines($lv) | Select-Object -Last 200)); $E.ventanaLogT = $tv } }
+    } catch { }
     try {
         $c = $S.cel
         $d = [ordered]@{
@@ -3244,7 +3368,7 @@ function Atender($ctx) {
                 $S.prefijo = @()
             }
             Detener-Todo
-            $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $S.sinCel = $null; $S.adbAuto = 0
+            $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $E.tunFallos = 0; $S.sinCel = $null; $S.adbAuto = 0
             Fase 'detenido' 'Reiniciando la conexión'
             if (-not $E.adbListo) { Json $ctx @{ ok = $true }; return }
             try { Reiniciar-Adb 'pedido desde el panel' $ctx $antes }

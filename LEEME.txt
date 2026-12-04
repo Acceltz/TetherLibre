@@ -331,6 +331,9 @@ SI ALGO FALLA
   Depuración USB siga activa.
 - Se queda esperando permiso: desbloquea el celular y acepta el aviso.
 - "El puerto 47800 lo está usando otro programa": cierra ese programa o reinicia.
+- Para que un programa use siempre una red: Aplicaciones > botón de acciones del programa >
+  "Red: siempre los datos del celular" o "Red: siempre el Wi-Fi o cable". Aplica con el
+  celular conectado y una segunda red; si la red elegida se cae, el programa usa la otra.
 - Si la conexión se queda pegada: Panel > Estado > "Reiniciar conexión" cierra y
   vuelve a abrir la conexión con el celular, adb y el adaptador del PC. Si adb no ve
   el celular conectado, TetherLibre lo reinicia solo a los 20 segundos.

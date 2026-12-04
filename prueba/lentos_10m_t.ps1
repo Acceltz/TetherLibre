@@ -40,7 +40,7 @@ $Ajustes.alertaNueva = $true; $E.appsListas = $true; Asegurar-Dia
 [IO.File]::WriteAllText($ns, "#!/bin/sh`nsleep 0.5`nprintf '  TCP    172.19.0.1:50002       151.101.1.1:443        ESTABLECIDO     %s\r\n' `$PPID`n"); chmod +x $ns
 $script:bajada = 0; $Protos = @{}; $E.tablaPuertosT = (Get-Date).AddSeconds(-20); $T.ultU = $null; $n0 = $E.alertas.Count
 function Clash($m, $r) { $script:bajada += 2000000; '{"uploadTotal":1000,"downloadTotal":' + $script:bajada + ',"connections":[{"id":"c1","upload":1000,"download":' + $script:bajada + ',"start":"' + (Get-Date).ToUniversalTime().ToString('o') + '","chains":["wifi"],"metadata":{"network":"tcp","sourceIP":"172.19.0.1","sourcePort":"50002","destinationIP":"151.101.1.1","destinationPort":"443","host":"malware-filter.gitlab.io","processPath":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}}]}' }
-Medir
+$Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 1 }; Medir
 Ver 'vuelta 1 con la tabla en lectura: no se cuenta como powershell.exe ni como breves' (-not $Datos.dia.apps.ContainsKey('powershell.exe') -and -not $Datos.dia.apps.ContainsKey('Conexiones breves') -and $E.leyendoPuertos) (@($Datos.dia.apps.Keys) -join ',')
 Esperar { -not $E.leyendoPuertos }
 Medir

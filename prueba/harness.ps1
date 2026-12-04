@@ -26,6 +26,7 @@ function Clash($m,$r) {
   if ($script:paso -eq 1) { return '{"downloadTotal":1000,"uploadTotal":200,"connections":[{"id":"a","metadata":{"network":"tcp","destinationIP":"1.2.3.4","destinationPort":"443","host":"www.youtube.com","processPath":"C:\\Program Files\\Google\\Chrome\\chrome.exe"},"upload":100,"download":800,"start":"2026-12-01T10:00:00Z"}]}' }
   return '{"downloadTotal":5000,"uploadTotal":600,"connections":[{"id":"a","metadata":{"network":"tcp","destinationIP":"1.2.3.4","destinationPort":"443","host":"www.youtube.com","processPath":"C:\\Program Files\\Google\\Chrome\\chrome.exe"},"upload":300,"download":3800,"start":"2026-12-01T10:00:00Z"},{"id":"b","metadata":{"network":"udp","destinationIP":"5.6.7.8","destinationPort":"3478","host":"","processPath":"C:\\Users\\x\\AppData\\Discord.exe (x)"},"upload":50,"download":50,"start":"2026-12-01T10:00:01Z"}]}'
 }
+$Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 1 }   # 10r: Medir solo mide con sing-box corriendo
 Medir; Start-Sleep -Milliseconds 300; Medir
 "HORAS: " + (($Datos.dia.horas.Keys | Sort-Object | % { "$_=" + ($Datos.dia.horas[$_] | Measure-Object -Sum).Sum }) -join " | ") + " | tipo " + $Datos.dia.horas["chrome.exe"].GetType().Name
 $Ajustes = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @('OneDrive.exe') }

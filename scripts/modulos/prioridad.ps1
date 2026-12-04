@@ -524,7 +524,7 @@ function Mover-Conexiones([string]$sel, [string]$tag) {
         try { [void](Clash 'DELETE' "/connections/$($c.id)"); $n++ } catch { }
     }
     $donde = if ($tag -eq 'wifi-regulado' -and $Proc.modo -eq 'monitor') { 'el regulador del Wi-Fi' } else { Nombre-Red $(if ($tag -like 'wifi*') { 'wifi' } else { 'celular' }) }
-    if ($n) { Evento 'info' "$n $(if ($n -eq 1) { 'descarga' } else { 'descargas' }) de $(if ($sel -eq 'descarga') { 'torrents' } else { 'las demás apps' }) se reabren por $donde" }
+    if ($n) { Evento 'info' "$n $(if ($n -eq 1) { 'descarga' } else { 'descargas' }) de $(if ($sel -eq 'descarga') { 'torrents' } elseif ($sel -like 'app-*') { 'los programas con red elegida' } else { 'las demás apps' }) se reabren por $donde" }
 }
 function Trafico-Wifi {
     # Lo que este PC usó en el Wi-Fi o cable en los últimos 10 s (bytes/s, bajada + subida).
@@ -673,6 +673,17 @@ function Revisar-Redes {
     Poner-Selector 'juego' $(if ($Red2.juego -eq 'wifi') { 'wifi' } else { 'celular-directo' })
     Poner-Selector 'descarga' $(if ($Red2.descarga -eq 'wifi') { $Red2.tagWifiM } else { 'celular' })
     Poner-Selector 'masivo' $(if ($Red2.masivo -eq 'wifi') { $Red2.tagWifiM } else { 'celular' })
+    # Programas con red elegida: por esa red, salvo que esté caída y la otra no.
+    foreach ($x in @($Red2.appSel)) {
+        if (-not $x) { continue }
+        $otraRed = & $otraDe $x.red
+        $usarOtra = ((& $fuera $x.red) -and -not (& $fuera $otraRed)) -or ($x.red -eq 'celular' -and -not (& $fuera 'wifi') -and (Limite-Alcanzado))
+        $antes = $Red2.aplicado[$x.sel]; $nuevo = if ($usarOtra) { $x.otra } else { $x.pref }
+        Poner-Selector $x.sel $nuevo (-not $x.juego)
+        if ($x.red -eq 'celular' -and $antes -ne $nuevo -and -not (& $fuera 'celular') -and $Red2.aplicado[$x.sel] -eq $nuevo) {
+            Evento 'info' $(if ($usarOtra) { 'Tope de datos del celular alcanzado: los programas fijados al celular van por el Wi-Fi o cable' } else { 'Los programas fijados al celular vuelven a los datos del celular' })
+        }
+    }
 }
 function Estado-Redes {
     return [ordered]@{

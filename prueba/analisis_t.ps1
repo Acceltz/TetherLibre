@@ -25,6 +25,7 @@ function Clash($m,$r) { $script:paso++
   $c2 = @{ id='b'; metadata=@{ network='udp'; sourceIP='172.19.0.1'; sourcePort='50002'; destinationIP='172.217.1.1'; destinationPort='443'; host='rr1.googlevideo.com'; processPath='C:\Chrome\chrome.exe' }; upload=50*$script:paso; download=5000*$script:paso; start=$ahoraIso }
   $c3 = @{ id='c'; metadata=@{ network='udp'; sourceIP='172.19.0.1'; sourcePort='50009'; destinationIP='8.8.8.8'; destinationPort='3478'; host=''; processPath='C:\D\Discord.exe' }; upload=10; download=10; start='2020-01-01T00:00:00Z' }
   return (ConvertTo-Json -Depth 5 -Compress @{ uploadTotal = 200*$script:paso; downloadTotal = 7000*$script:paso; connections = @($c1,$c2,$c3) }) }
+$Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 1 }   # 10r: Medir solo mide con sing-box corriendo
 Medir; Start-Sleep -Milliseconds 300; Medir
 'CONEXIONES: ' + (($E.snap | % { "$($_.app) $($_.ip):$($_.puerto) $($_.proto) $($_.cliente)" }) -join ' | ')
 'PROTOCOLOS: ' + (ConvertTo-Json -Compress -InputObject (Lista-Protocolos))

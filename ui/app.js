@@ -75,7 +75,7 @@
   async function api(ruta, cuerpo, espera) {
     const op = { method: cuerpo ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + CLAVE }, cache: 'no-store' };
     if (cuerpo) { op.headers['Content-Type'] = 'application/json'; op.body = JSON.stringify(cuerpo); }
-    const ctl = new AbortController(), plazo = setTimeout(() => ctl.abort(), espera || 8000);
+    const ctl = new AbortController(), plazo = setTimeout(() => ctl.abort(), espera || (cuerpo ? 30000 : 8000));
     op.signal = ctl.signal;
     let r;
     try { r = await fetch('/api/' + ruta, op); }
@@ -730,17 +730,24 @@
       const barra = h('div', { class: 'barra' }, h('i')); barra.firstChild.style.width = ((total / max) * 100).toFixed(1) + '%';
       const bloqueable = /\.exe$/i.test(a.app);
       return h('tr', null,
-        h('td', null, a.app, a.bloqueada ? [' ', h('span', { class: 'etq mal' }, 'bloqueada')] : null, a.ruta && a.ruta !== a.app ? h('span', { class: 'ruta' }, a.ruta) : null),
+        h('td', null, a.app, a.bloqueada ? [' ', h('span', { class: 'etq mal' }, 'bloqueada')] : null, a.red ? [' ', h('span', { class: 'etq' }, a.red === 'wifi' ? 'por Wi-Fi' : 'por el celular')] : null, a.ruta && a.ruta !== a.app ? h('span', { class: 'ruta' }, a.ruta) : null),
         h('td', { class: 'num', 'data-v': a.activas || 0 }, a.activas || ''),
         h('td', { class: 'num', 'data-v': a.d }, bytes(a.d)), h('td', { class: 'num', 'data-v': a.u }, bytes(a.u)), h('td', { class: 'num', 'data-v': total }, bytes(total)),
         h('td', { 'data-v': total }, barra),
         h('td', { class: 'num', 'data-v': a.cel || 0 }, a.cel ? bytes(a.cel) : '', a.limite ? h('span', { class: 'ruta' + (a.limitada ? ' mal-t' : '') }, (a.limitada ? 'límite alcanzado · ' : 'límite ') + nf1.format(a.limite) + ' MB') : null),
         h('td', { class: 'num' }, btnAcciones(() => itemsPrograma(a.app, a.ruta, bloqueable ? [
           { t: a.bloqueada ? 'Permitir con los datos del celular' : 'Bloquear con los datos del celular', fn: () => bloquear(a.app, !a.bloqueada) },
+          ...(protegido(a.app) ? [] : [
+            { t: (a.red ? '' : '✓ ') + 'Red: la que elija TetherLibre', fn: () => redApp(a.app, '') },
+            { t: (a.red === 'celular' ? '✓ ' : '') + 'Red: siempre los datos del celular', fn: () => redApp(a.app, 'celular') },
+            { t: (a.red === 'wifi' ? '✓ ' : '') + 'Red: siempre el Wi-Fi o cable', fn: () => redApp(a.app, 'wifi') }]),
           { campo: true, t: 'Límite diario con el celular (MB, 0 = sin límite)', valor: a.limite, marca: 'sin límite', paso: '50', fn: (v) => hacer({ accion: 'limite-app', app: a.app, mb: Number(v) || 0 }, Number(v) > 0 ? 'Límite de ' + v + ' MB por día para ' + a.app + ' con el celular.' : 'Límite quitado.') }] : []))));
     });
     llenar('apps-tabla', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 8 }, cargaVista ? leyendo(cargaVista) : 'No hay tráfico registrado ' + textoPeriodo(appsPeriodo.valor()) + '.'))]));
   }
+  // Red elegida para un programa: aplica con el celular conectado y una segunda red (Wi-Fi o cable).
+  const redApp = (app, red) => hacer({ accion: 'red-app', app, red }, (r) => (red ? app + ' irá siempre por ' + (red === 'wifi' ? 'el Wi-Fi o cable' : 'los datos del celular') + ' (si esa red se cae, por la otra)'
+    : app + ' vuelve a la red que elija TetherLibre') + (r && r.cuando === '' ? ' (ya estaba así).' : r && r.cuando === 'ya' ? '. La conexión se reinicia un momento.' : r && r.cuando ? '. Se aplica ' + r.cuando + '.' : '.'));
   async function bloquear(app, si) {
     try { await api('bloquear', { app, bloquear: si }); refrescarVista(true); refrescarEstado(); }
     catch (e) { aviso('No se pudo cambiar el bloqueo: ' + e.message); }
