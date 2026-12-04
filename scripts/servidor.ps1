@@ -75,7 +75,7 @@ $Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [date
 $Ses  = @{ usuario = $null; clave = $null; api = $null }
 $T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
 $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
-           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; wintunLimpio = $false; wintun = @(); medicion = ''; apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; wintunLimpio = $false; wintun = @(); medicion = ''; monIPv6 = $false; monRed = ''; apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); actError = ''; confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
@@ -845,7 +845,9 @@ function Config-PC([string]$modo) {
         }
         $cfg = [ordered]@{
             log = @{ level = 'warn'; timestamp = $true }
-            inbounds = @(@(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30', 'fdfe:dcba:9876::1/126'); mtu = 9000
+            # IPv6 solo si funciona en esta red (Probar-IPv6): el túnel acepta la conexión antes de salir, así que con IPv6
+            # roto el programa no pasa a IPv4 y se queda sin internet.
+            inbounds = @(@(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @(@('172.19.0.1/30') + @(if ($E.monIPv6) { 'fdfe:dcba:9876::1/126' })); mtu = 9000
                             auto_route = $true; strict_route = $false; dns_mode = 'disabled'; stack = 'mixed'; udp_timeout = '1m' }) + $entradas)
             outbounds = $salidas
             route = [ordered]@{ rules = $reglas; final = $final; auto_detect_interface = $true; find_process = $true }
@@ -2668,6 +2670,7 @@ function Monitor {
     if (-not $Ajustes.monitoreo) { return }
     if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'monitor') {
         $edad = ((Get-Date) - $Proc.inicioPc).TotalSeconds
+        if ($E.monRed -and $edad -ge 20) { $ra = Red-Actual; if ($ra -ne $E.monRed -and $ra -ne 'Sin red') { Evento 'info' "Cambió la red ($ra): el monitoreo se reinicia"; Detener-PC; return } }
         if ($E.apiLista -and $edad -ge 20) { Tun-Funciona }
         # Vivo pero sin responder en 45 s: el adaptador no abrió. Se cierra y se trata como arranque fallido.
         elseif (-not $E.apiLista -and $edad -ge 45) {
@@ -2692,8 +2695,43 @@ function Monitor {
     }
     if ($Seg.integridad -eq 'sin revisar') { $Seg.integridad = 'verificada' }
     Detener-PC
+    $E.monIPv6 = [bool](Probar-IPv6); $E.monRed = Red-Actual
     Iniciar-PC 'monitor'
-    Evento 'info' "Monitoreo de red activo ($(Red-Actual))"
+    Evento 'info' "Monitoreo de red activo ($($E.monRed))$(if (-not $E.monIPv6) { ' · solo IPv4: en esta red IPv6 no funciona o no hay' })"
+}
+
+function Probar-IPv6 {
+    # ¿Sale IPv6 por esta red? Sin una dirección IPv6 global no se prueba. Va con el túnel cerrado: con él abierto sing-box
+    # aceptaría la conexión de prueba por su cuenta.
+    $global = $false
+    foreach ($n in @(Interfaces-Red)) {
+        try {
+            if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -like 'TetherLibre*' -or @('Loopback', 'Tunnel') -contains [string]$n.NetworkInterfaceType) { continue }
+            foreach ($a in @($n.GetIPProperties().UnicastAddresses)) {
+                $x = $a.Address
+                if ([string]$x.AddressFamily -eq 'InterNetworkV6' -and -not $x.IsIPv6LinkLocal -and -not $x.IsIPv6SiteLocal -and -not $x.IsIPv6Teredo -and ($x.GetAddressBytes()[0] -band 0xFE) -ne 0xFC) { $global = $true }
+            }
+        } catch { }
+    }
+    if (-not $global) { return $false }
+    return [bool](Conectar-IPv6)
+}
+function Conectar-IPv6 {
+    # Dos destinos a la vez (Cloudflare y Google, puerto 443); basta uno en 2,5 s.
+    $cs = @(); $t = @(); $ok = $false
+    try {
+        foreach ($ip in @('2606:4700:4700::1111', '2001:4860:4860::8888')) {
+            $c = New-Object Net.Sockets.TcpClient([Net.Sockets.AddressFamily]::InterNetworkV6); $cs += $c
+            try { $t += $c.ConnectAsync([Net.IPAddress]::Parse($ip), 443) } catch { }
+        }
+        $hasta = (Get-Date).AddMilliseconds(2500)
+        while ((Get-Date) -lt $hasta) {
+            if (@($t | Where-Object { [string]$_.Status -eq 'RanToCompletion' }).Count) { $ok = $true; break }
+            if (-not @($t | Where-Object { -not $_.IsCompleted }).Count) { break }
+            Start-Sleep -Milliseconds 50
+        }
+    } catch { } finally { foreach ($c in $cs) { try { $c.Close() } catch { } } }
+    return $ok
 }
 
 function Desactivar-Adaptadores($sal, [string[]]$nombres, [bool]$activar, [string]$archivo) {

@@ -87,4 +87,35 @@ Ver 'el bucle mide sin túnel cuando sing-box no corre' ($src2 -match "if \(\`$P
 Ver 'el estado dice cómo se mide' ($src2 -match 'medicion = \$E\.medicion') ''
 $src2 = Get-Content /home/claude/kit/TetherLibre/scripts/servidor.ps1 -Raw
 Ver 'el diagnóstico lleva la lista de adaptadores' ($src2 -match 'adaptador = \(Aviso-Tun\); wintun = @\(\$E\.wintun\)') ''
+"--- C. Monitoreo: IPv6 solo si funciona en la red"
+$Ses.usuario = 'u'; $Ses.clave = 'c'; $PuertoApi = 9090; $Ses.api = 'k'; $Prio.puenteWifi = $null
+$E.monIPv6 = $false; $c6 = (Config-PC 'monitor') | ConvertFrom-Json; [IO.File]::WriteAllText('/tmp/c10s_m.json', ((Config-PC 'monitor')))
+$sb = & sing-box check -c /tmp/c10s_m.json 2>&1
+Ver 'sin IPv6 que funcione, el túnel solo toma IPv4 (y sing-box acepta la configuración)' ($LASTEXITCODE -eq 0 -and (@($c6.inbounds[0].address) -join ',') -eq '172.19.0.1/30') "$(@($c6.inbounds[0].address) -join ',') $sb"
+$E.monIPv6 = $true; $c6 = (Config-PC 'monitor') | ConvertFrom-Json
+Ver 'con IPv6 que funciona, también toma IPv6' ((@($c6.inbounds[0].address) -join ',') -eq '172.19.0.1/30,fdfe:dcba:9876::1/126') (@($c6.inbounds[0].address) -join ',')
+function Nic6($dirs) { $o = [pscustomobject]@{ Name = 'Wi-Fi'; NetworkInterfaceType = 'Wireless80211'; OperationalStatus = 'Up'; dirs = $dirs }
+    $o | Add-Member ScriptMethod GetIPProperties { [pscustomobject]@{ UnicastAddresses = @($this.dirs | ForEach-Object { [pscustomobject]@{ Address = [Net.IPAddress]::Parse($_) } }) } }; $o }
+$script:con6 = 0; function Conectar-IPv6 { $script:con6++; $script:res6 }
+$script:nics = @(Nic6 @('192.168.1.2', 'fe80::1', 'fd00::5')); $script:res6 = $true
+Ver 'sin dirección IPv6 global (solo enlace local o ULA) ni siquiera prueba' (-not (Probar-IPv6) -and $script:con6 -eq 0) "$script:con6"
+$script:nics = @(Nic6 @('192.168.1.2', '2001:db8:1234::5')); $script:res6 = $false
+Ver 'con IPv6 global que no sale: falso' (-not (Probar-IPv6) -and $script:con6 -eq 1) ''
+$script:res6 = $true
+Ver 'con IPv6 global que sale: verdadero' ((Probar-IPv6) -and $script:con6 -eq 2) ''
+$script:ini = @(); function Iniciar-PC($m) { $script:ini += "$m/$($E.monIPv6)"; $Proc.modo = $m; $Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 3 }; $Proc.inicioPc = Get-Date }
+function Detener-PC { $Proc.pc = $null; $Proc.modo = $null }
+function Verificar-Paquete($k) { $true }; $script:red = 'CASA · Wi-Fi'; function Red-Actual { $script:red }
+$Ajustes.monitoreo = $true; $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $Proc.pc = $null; $Proc.modo = $null
+$script:nics = @(Nic6 @('192.168.1.2', '2001:db8:1234::5')); $script:res6 = $false; $script:ev.Clear()
+Monitor
+Ver 'el monitoreo prueba IPv6 antes de abrir el túnel y lo avisa' (($script:ini -join ',') -eq 'monitor/False' -and ($script:ev -join '|') -like '*solo IPv4*') (($script:ini -join ',') + ' ' + ($script:ev -join '|'))
+$Proc.inicioPc = (Get-Date).AddSeconds(-30); $E.apiLista = $true; Monitor
+Ver 'misma red: sigue igual' ([bool]$Proc.pc -and $script:ini.Count -eq 1) ''
+$script:red = 'OFICINA · Wi-Fi'; $script:res6 = $true; Monitor
+Ver 'si cambia la red se cierra para volver a probar' (-not $Proc.pc -and ($script:ev -join '|') -like '*Cambió la red (OFICINA*') ($script:ev -join '|')
+Monitor
+Ver 'y vuelve a abrir con la prueba nueva (ahora con IPv6)' ($script:ini[-1] -eq 'monitor/True') ($script:ini -join ',')
+$script:red = 'Sin red'; $Proc.inicioPc = (Get-Date).AddSeconds(-30); Monitor
+Ver 'quedarse un momento sin red no reinicia' ([bool]$Proc.pc) ''
 "FALLAS: $script:fallas"
