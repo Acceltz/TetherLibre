@@ -263,6 +263,57 @@ Reiniciar; foreach ($d in @('1.1.1.1', '8.8.8.8', '9.9.9.9')) { for ($k = 60; $k
 Ver 'pérdida en todos los destinos: cuenta' ((Cola-Red 'celular').perdidas -ge 2) (Cola-Red 'celular').perdidas
 Reiniciar; for ($k = 60; $k -ge 0; $k--) { M 'celular' 40 '1.1.1.1' ($k * 0.6); M 'celular' $(if ($k % 3 -eq 0) { -1 } else { 40 }) '8.8.8.8' ($k * 0.6) }
 Ver 'un destino que limita mientras otro responde: no cuenta' ((Cola-Red 'celular').perdidas -eq 0) (Cola-Red 'celular').perdidas
+# Al arrancar (sin partida) los hilos de ping tienen destinos: antes @($null).Count era 1 y no medían nada.
+$Red2.destinos = $null; $Proc.modo = 'celular'; $S.fase = 'conectado'; $Red2.iface = 'Wi-Fi'; $Red2.reconfT = Get-Date
+function Iniciar-Hilo($sb, $a) { return @{ asinc = @{ IsCompleted = $false }; ps = $null } }
+Revisar-Redes
+Ver 'al arrancar, destinos 1.1.1.1 y 8.8.8.8' ((@($Red2.destinos) -join ',') -eq '1.1.1.1,8.8.8.8') (@($Red2.destinos) -join ',')
+# Qué cuenta como juego: «no es juego» deja de detectarse y sale de la vía del juego; «es juego» lo devuelve.
+$script:reap = 0; function Reaplicar { $script:reap++ }
+$script:frente = 'Raro3.exe'; $E.snap = @(@{ app = 'Raro3.exe'; red = 'udp'; ip = '9.9.9.9'; puerto = '5000' }); $Prio.juego = $null
+Ver 'al frente con UDP: juego' ((Detectar-Juego).app -eq 'Raro3.exe')
+[void](Accion @{ accion = 'no-es-juego'; app = 'Raro3.exe' })
+Ver '«no es juego»: no se detecta y no rehace el túnel' ($null -eq (Detectar-Juego) -and @($Ajustes.noJuegos) -contains 'Raro3.exe' -and $script:reap -eq 0)
+[void](Accion @{ accion = 'marcar-juego'; app = 'Raro3.exe' })
+Ver '«es juego»: sale de la lista de no juegos y queda marcado' (@($Ajustes.noJuegos) -notcontains 'Raro3.exe' -and @($Ajustes.juegos) -contains 'Raro3.exe' -and $script:reap -eq 1)
+[void](Accion @{ accion = 'no-es-juego'; app = 'cs2.exe' }); $cj = (Config-PC 'celular') | ConvertFrom-Json
+Ver 'un juego conocido marcado como no juego sale de la vía del juego' (@(($cj.route.rules | Where-Object { $_.outbound -eq 'juego' -and $_.process_name }).process_name) -notcontains 'cs2.exe' -and $script:reap -eq 2)
+[void](Accion @{ accion = 'quitar-no-juego'; app = 'cs2.exe' })
+Ver 'quitar «no es juego»' (@($Ajustes.noJuegos) -notcontains 'cs2.exe')
+$script:frente = 'MiJuego.exe'
+# Auditoría 10o.
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('es-CO')
+$mv = Manual-Valido @{ d = 1.5; u = 0.75 }; $lv = Limite-Valido @{ dia = 1228.8; mes = 0 }
+Ver 'decimales con la cultura es-CO' ($mv.d -eq 1.5 -and $mv.u -eq 0.75 -and $lv.dia -eq 1228.8) "$($mv.d) $($mv.u) $($lv.dia)"
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+$Ajustes.capWifiRed = @{}; $Ajustes.capacidadWifi = @{ d = 40000; u = 1000 }; $Ajustes.capacidad = @{ d = 2500000; u = 70000 }
+$Ajustes.modoRedes = 'rapida'; $Ajustes.juegoCelular = $false; $Red2.saturado = $false; $Prio.partidaDesde = $null; $Red2.enPartida = $false
+$Red2.iface = 'Wi-Fi'; $Red2.red = 'CASA-5G'; Preparar 40 30 0; $Red2.masivo = 'celular'; Revisar-Redes
+Ver 'Wi-Fi sin medir: las descargas van por el Wi-Fi, no por el celular' ($Red2.masivo -eq 'wifi') $Red2.masivo
+Ver 'Wi-Fi sin medir: sin techo' ((Techo-Red 'wifi').d -eq 0)
+$Red2.respondiocelular = $false; Reiniciar; for ($k = 20; $k -ge 1; $k--) { M 'celular' -1 '1.1.1.1' $k }
+$mc = Metricas-Enlace 'celular'
+Ver 'celular que nunca respondió ping: no está caído' (-not $mc.caida -and $mc.sinPing) ($mc | ConvertTo-Json -Compress)
+# Recorte proporcional: cola poco por encima del umbral recorta menos (antes [math]::Min(1, x) redondeaba a 0 o 1).
+$Ajustes.capacidad = @{ d = 4000000; u = 1000000 }; $Prio.redReg = 'celular'; $Proc.modo = 'celular'; $Red2.activa = $false; Iniciar-Puente 'celular'
+Reiniciar; Base 'celular' 40; M 'celular' 60 '1.1.1.1' 0.4; M 'celular' 60 '1.1.1.1' 0.1; Activar-Prioridad
+$Prio.cambioT = (Get-Date).AddSeconds(-5); $Prio.cuentaT = (Get-Date).AddSeconds(-1); $Prio.cuentaD = $Prio.puente.Bajados - 2000000; $Prio.cuentaU = $Prio.puente.Subidos
+$q = Cola-Red 'celular'; Ajustar-Limite; $f = 0.85 - 0.35 * [math]::Min(1.0, ($q.cola - $q.umbral) / $q.umbral)
+Ver 'recorte proporcional entre 0,5 y 0,85' ($f -gt 0.5 -and $f -lt 0.85 -and [math]::Abs($Prio.limD - $f * 2000000) -lt 30000) "cola $($q.cola) umbral $($q.umbral) f $f lim $($Prio.limD)"
+Desactivar-Prioridad
+# Canal perdido con un Wi-Fi a mano: a los 10 s el PC usa el Wi-Fi en vez de retener el tráfico.
+$script:pasos = New-Object Collections.ArrayList
+function Detener-PC { [void]$script:pasos.Add('detener'); $Proc.modo = $null }
+function Monitor { [void]$script:pasos.Add('monitor'); $Proc.modo = 'monitor' }
+function Buscar-Celular { @{ serial = $null; aviso = 'Conecta el celular' } }
+function Red-Alterna { @{ nombre = 'Wi-Fi'; tipo = 'Wi-Fi'; red = 'CASA-5G'; ip = '10.0.0.9' } }
+$S.quiere = $true; $Proc.modo = 'celular'; $S.fase = 'reconectando'; $S.cambio = (Get-Date).AddSeconds(-3); Paso
+Ver 'canal perdido hace 3 s: todavía espera' ($script:pasos.Count -eq 0)
+$S.cambio = (Get-Date).AddSeconds(-12); Paso
+Ver 'canal perdido hace 12 s con Wi-Fi: el PC pasa al Wi-Fi' (($script:pasos -join ',') -eq 'detener,monitor' -and $S.fase -eq 'reconectando') ($script:pasos -join ',')
+$script:pasos.Clear(); Paso
+Ver 'ya en el Wi-Fi no se repite' ($script:pasos.Count -eq 0)
+Set-Item function:Red-Alterna $redAltOrig; $S.quiere = $false
 # Las partidas se leen en un hilo de verdad (sin funciones del motor).
 $j = Start-ThreadJob -ScriptBlock { param($f, $d) $sal = @{}; . ([scriptblock]::Create("function Leer-Partidas {$f}")); Leer-Partidas $sal $d '/tmp'; $sal.res.lista.Count } -ArgumentList ${function:Leer-Partidas}.ToString(), $DirDiag
 $n = Receive-Job (Wait-Job $j -Timeout 20)

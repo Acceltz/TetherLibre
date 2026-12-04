@@ -3,8 +3,12 @@ import http.server, socketserver, sys, threading
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
+    malos = [0]
     def do_GET(self):
         n = int(self.path.split('bytes=')[1]) if 'bytes=' in self.path else 0
+        # Como Cloudflare: sin User-Agent o con más de 100 MB, 403; y las dos primeras descargas fallan (se deben repetir).
+        if not self.headers.get('User-Agent') or n > 100000000 or H.malos[0] < 2:
+            H.malos[0] += 1; self.send_response(403); self.send_header('Content-Length', '0'); self.end_headers(); return
         self.send_response(200); self.send_header('Content-Length', str(n)); self.end_headers()
         b = b'\0' * 65536
         try:

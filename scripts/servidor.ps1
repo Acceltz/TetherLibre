@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.2'
-$RevServidor = '10n'
+$RevServidor = '10o'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -638,7 +638,7 @@ function Probar-Canal {
 function Ajustes-Fabrica {
     $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true
               dominiosBloq = @(); limiteCel = @{ dia = 0; mes = 0; corte = 1; accion = 'avisar' }; limitesApp = @{}; alertaNueva = $true; torrent = (Torrent-Valido $null)
-              prioridad = $true; prioAhorro = $true; prioManual = @{ d = 0; u = 0 }; juegos = @(); capacidad = @{ d = 0; u = 0 }; dosRedes = $true; topeDescargas = 0; topeVer = 2; capVer = 2; capacidadWifi = @{ d = 0; u = 0 }; capWifiRed = @{}; modoRedes = 'rapida'; juegoCelular = $false }
+              prioridad = $true; prioAhorro = $true; prioManual = @{ d = 0; u = 0 }; juegos = @(); noJuegos = @(); capacidad = @{ d = 0; u = 0 }; dosRedes = $true; topeDescargas = 0; topeVer = 2; capVer = 2; capacidadWifi = @{ d = 0; u = 0 }; capWifiRed = @{}; modoRedes = 'rapida'; juegoCelular = $false }
     foreach ($mod in @($Modulos.Values)) { if ($mod.fabrica) { foreach ($c in @($mod.fabrica.Keys)) { if (-not $r.ContainsKey($c)) { $r[$c] = $mod.fabrica[$c] } } } }
     return $r
 }
@@ -656,7 +656,7 @@ function Cargar-Ajustes {
         if ($a.ContainsKey('torrentCel')) { $r.torrentCel = [bool]$a.torrentCel }
         if ($a.dominiosBloq) { $r.dominiosBloq = @($a.dominiosBloq | Where-Object { Dominio-Valido $_ } | Select-Object -First 300) }
         if ($a.limiteCel -is [hashtable]) { $r.limiteCel = Limite-Valido $a.limiteCel }
-        if ($a.limitesApp -is [hashtable]) { foreach ($k in @($a.limitesApp.Keys)) { $v = 0.0; if ((Nombre-Valido $k) -and [double]::TryParse([string]$a.limitesApp[$k], [ref]$v) -and $v -gt 0) { $r.limitesApp[$k] = $v } } }
+        if ($a.limitesApp -is [hashtable]) { foreach ($k in @($a.limitesApp.Keys)) { $v = 0.0; if ((Nombre-Valido $k) -and [double]::TryParse([string]$a.limitesApp[$k], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -gt 0) { $r.limitesApp[$k] = $v } } }
         if ($a.ContainsKey('alertaNueva')) { $r.alertaNueva = [bool]$a.alertaNueva }
         if ($a.torrent -is [hashtable]) { $r.torrent = Torrent-Valido $a.torrent }
         if (@('activo', 'apagado') -contains [string]$a.dnsLogPrevio) { $r.dnsLogPrevio = [string]$a.dnsLogPrevio }
@@ -665,15 +665,17 @@ function Cargar-Ajustes {
         if ($a.ContainsKey('dosRedes')) { $r.dosRedes = [bool]$a.dosRedes }
         if ($a.prioManual -is [hashtable]) { $r.prioManual = Manual-Valido $a.prioManual }
         if ($a.juegos) { $r.juegos = @($a.juegos | Where-Object { Nombre-Valido $_ } | Select-Object -Unique -First 50) }
+        # Programas que el usuario dijo que no son juegos: no se detectan como juego ni van por la vía del juego.
+        if ($a.noJuegos) { $r.noJuegos = @($a.noJuegos | Where-Object { Nombre-Valido $_ } | Select-Object -Unique -First 100) }
         if (@('rapida', 'compartir', 'separar') -contains [string]$a.modoRedes) { $r.modoRedes = [string]$a.modoRedes }
         if ($a.ContainsKey('juegoCelular')) { $r.juegoCelular = [bool]$a.juegoCelular }
         # Velocidad de cada Wi-Fi por su nombre, medida con «Medir velocidad».
         if ($a.capWifiRed -is [hashtable]) { foreach ($k in @($a.capWifiRed.Keys | Select-Object -First 30)) { $x = Cap-Valida $a.capWifiRed[$k]; if ($x -and $k.Length -le 64) { $r.capWifiRed[$k] = $x } } }
-        if ($a.capacidadWifi -is [hashtable]) { $d = 0.0; $u = 0.0; [void][double]::TryParse([string]$a.capacidadWifi.d, [ref]$d); [void][double]::TryParse([string]$a.capacidadWifi.u, [ref]$u); $r.capacidadWifi = @{ d = [math]::Max(0, $d); u = [math]::Max(0, $u) } }
+        if ($a.capacidadWifi -is [hashtable]) { $d = 0.0; $u = 0.0; [void][double]::TryParse([string]$a.capacidadWifi.d, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d); [void][double]::TryParse([string]$a.capacidadWifi.u, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$u); $r.capacidadWifi = @{ d = [math]::Max(0.0, $d); u = [math]::Max(0.0, $u) } }
         # Hasta 10m el tope de fábrica era 100 Mb/s: desde 10n es sin tope; un valor puesto a mano se respeta.
-        if ($a.ContainsKey('topeDescargas')) { $v = 0.0; if ([double]::TryParse([string]$a.topeDescargas, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -ge 0 -and -not ([int]$a.topeVer -ne 2 -and $v -eq 100)) { $r.topeDescargas = [math]::Min(2000, $v) } }
+        if ($a.ContainsKey('topeDescargas')) { $v = 0.0; if ([double]::TryParse([string]$a.topeDescargas, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -ge 0 -and -not ([int]$a.topeVer -ne 2 -and $v -eq 100)) { $r.topeDescargas = [math]::Min(2000.0, $v) } }
         # Desde 9t la velocidad del celular se mide solo con su tráfico (antes se mezclaba con el del Wi-Fi): se mide de nuevo.
-        if ($a.capacidad -is [hashtable] -and [int]$a.capVer -eq 2) { $d = 0.0; $u = 0.0; [void][double]::TryParse([string]$a.capacidad.d, [ref]$d); [void][double]::TryParse([string]$a.capacidad.u, [ref]$u); $r.capacidad = @{ d = $(if ($d -ge 250000) { $d } else { 0 }); u = $(if ($u -ge 62500) { $u } else { 0 }) } }
+        if ($a.capacidad -is [hashtable] -and [int]$a.capVer -eq 2) { $d = 0.0; $u = 0.0; [void][double]::TryParse([string]$a.capacidad.d, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d); [void][double]::TryParse([string]$a.capacidad.u, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$u); $r.capacidad = @{ d = $(if ($d -ge 250000) { $d } else { 0 }); u = $(if ($u -ge 62500) { $u } else { 0 }) } }
     }
     if ($a) { $null = Llamar-Modulos 'cargar' @($a, $r) }
     return $r
@@ -684,7 +686,7 @@ function Dominio-Valido([string]$d) { return ($d.Length -le 200 -and $d -match '
 function Torrent-Valido($t) {
     # Aislar torrents: todo apagado (permitido) hasta que el usuario lo encienda.
     $o = @{ lan = $false; entrantes = $false; limite = 0.0 }
-    if ($t) { $o.lan = [bool]$t.lan; $o.entrantes = [bool]$t.entrantes; $v = 0.0; if ([double]::TryParse([string]$t.limite, [ref]$v) -and $v -ge 0 -and $v -le 10000000) { $o.limite = [math]::Round($v, 1) } }
+    if ($t) { $o.lan = [bool]$t.lan; $o.entrantes = [bool]$t.entrantes; $v = 0.0; if ([double]::TryParse([string]$t.limite, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -ge 0 -and $v -le 10000000) { $o.limite = [math]::Round($v, 1) } }
     return $o
 }
 function Cap-Valida($c) {
@@ -698,13 +700,13 @@ function Cap-Valida($c) {
 function Manual-Valido($m) {
     # Velocidad fija para las demás apps mientras se juega, en Mb/s (0 = automática).
     $o = @{ d = 0.0; u = 0.0 }
-    foreach ($k in @('d', 'u')) { $v = 0.0; if ($m -and [double]::TryParse([string]$m[$k], [ref]$v) -and $v -gt 0) { $o[$k] = [math]::Round([math]::Min(1000, $v), 2) } }
+    foreach ($k in @('d', 'u')) { $v = 0.0; if ($m -and [double]::TryParse([string]$m[$k], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -gt 0) { $o[$k] = [math]::Round([math]::Min(1000.0, $v), 2) } }
     return $o
 }
 function Limite-Valido($l) {
     $o = @{ dia = 0.0; mes = 0.0; corte = 1; accion = 'avisar' }
-    $v = 0.0; if ([double]::TryParse([string]$l.dia, [ref]$v) -and $v -ge 0) { $o.dia = $v }
-    $v = 0.0; if ([double]::TryParse([string]$l.mes, [ref]$v) -and $v -ge 0) { $o.mes = $v }
+    $v = 0.0; if ([double]::TryParse([string]$l.dia, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -ge 0) { $o.dia = $v }
+    $v = 0.0; if ([double]::TryParse([string]$l.mes, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -ge 0) { $o.mes = $v }
     $c = 0; if ([int]::TryParse([string]$l.corte, [ref]$c) -and $c -ge 1 -and $c -le 28) { $o.corte = $c }
     if ([string]$l.accion -in @('avisar', 'apagar')) { $o.accion = [string]$l.accion }
     return $o
@@ -761,10 +763,10 @@ function Config-PC([string]$modo) {
         if ($Prio.puenteWifi) {
             $entradas = @(@{ type = 'socks'; tag = 'hacia-wifi'; listen = '127.0.0.1'; listen_port = $PuertoWifiReg; users = @(@{ username = $Ses.usuario; password = $Ses.clave }) })
             $salidas += @{ type = 'socks'; tag = 'wifi-regulado'; server = '127.0.0.1'; server_port = $Prio.puenteWifi.Puerto; version = '5'; username = $Ses.usuario; password = $Ses.clave; udp_over_tcp = $true }
-            $defM = if ($Red2.aplicado.masivo -eq 'wifi-regulado' -and $Prio.partidaDesde) { 'wifi-regulado' } else { 'directo' }
+            $defM = 'directo'
             $salidas += @{ type = 'selector'; tag = 'masivo'; outbounds = @('directo', 'wifi-regulado'); default = $defM; interrupt_exist_connections = $false }
             $Red2.aplicado = @{ masivo = $defM }
-            $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ } | Select-Object -Unique)
+            $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ -and @($Ajustes.noJuegos) -notcontains $_ } | Select-Object -Unique)
             # QUIC y torrents son UDP pero son descargas: van con lo demás (al regulador en partida).
             $tp = [object[]]@(Programas-Torrent)
             $reglas = @(@{ inbound = 'hacia-wifi'; action = 'route'; outbound = 'directo' }) + $reglas + @(@{ network = 'icmp'; action = 'route'; outbound = 'directo' },
@@ -795,6 +797,8 @@ function Config-PC([string]$modo) {
     foreach ($x in @(Reglas-Bloqueo)) { [void]$reglas.Add($x) }
     # Con una segunda red (Wi-Fi o cable), sus salidas (más abajo).
     $alt = if ($Ajustes.dosRedes -and $Modulos.Contains('prioridad')) { Red-Alterna } else { $null }
+    # Otro túnel puede ser otro celular, SIM o Wi-Fi: se vuelve a ver si cada red responde ping.
+    $Red2.respondiocelular = $false; $Red2.respondiowifi = $false
     $Red2.iface = if ($alt) { $alt.nombre } else { $null }; $Red2.red = if ($alt) { $alt.red } else { '' }; $Red2.tipo = if ($alt) { $alt.tipo } else { '' }
     # Entradas para «Medir velocidad» de una red sola (con la clave de la sesión), después de los bloqueos.
     $entradas = New-Object Collections.ArrayList
@@ -844,7 +848,7 @@ function Config-PC([string]$modo) {
     if ($alt) { [void]$salidas.Add(@{ type = 'selector'; tag = 'descarga'; outbounds = @($tagW, 'celular'); default = $defD; interrupt_exist_connections = $false }) }
     [void]$salidas.Add(@{ type = 'direct'; tag = 'local' })
     $Red2.aplicado = @{ juego = $defJ; masivo = $defM; descarga = $defD }
-    $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ } | Select-Object -Unique)
+    $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ -and @($Ajustes.noJuegos) -notcontains $_ } | Select-Object -Unique)
     [void]$reglas.Add(@{ process_name = $jg; action = 'route'; outbound = 'juego' })
     # QUIC y torrents son UDP pero son descargas: van con lo demás (o por la otra red).
     [void]$reglas.Add(@{ network = 'udp'; port = 443; action = 'route'; outbound = 'masivo' })
@@ -1062,7 +1066,8 @@ function Medir {
             [void](Sumar $Datos.dia.protos $proto $du $dd)
             $a = Sumar $Datos.sesion $nombre $du $dd; $a.r = $ruta
             $a = Sumar $Datos.dia.apps $nombre $du $dd; $a.r = $ruta
-            if ($Proc.modo -eq 'celular') { [void](Sumar $Datos.dia.appsCel $nombre $du $dd) }
+            # Con dos redes, solo lo que sale por el celular cuenta como datos del celular (límites incluidos).
+            if ($Proc.modo -eq 'celular' -and ($sal -eq 'celular' -or -not $Red2.iface)) { [void](Sumar $Datos.dia.appsCel $nombre $du $dd) }
             if (-not $AppsConocidas.ContainsKey($nombre)) {
                 $AppsConocidas[$nombre] = (Get-Date).ToString('yyyy-MM-dd'); $E.appsCambio = $true
                 if ($E.appsListas -and $Ajustes.alertaNueva -and $nombre -notin @('Sin identificar', 'Conexiones breves', 'TetherLibre (motor)')) { Alerta 'aviso' "Primera vez que $nombre usa internet$(if ($ruta -and $ruta -ne $nombre) { " ($ruta)" })." "apps?buscar=$([uri]::EscapeDataString($nombre))" }
@@ -1090,15 +1095,18 @@ function Medir {
     $E.conns = $nuevo; $E.snap = $lista; $E.connProto = $protoNuevo; $E.connApp = $appNuevo
     $tu = [double]$snap.uploadTotal; $td = [double]$snap.downloadTotal
     if ($null -ne $T.ultU -and $tu -ge $T.ultU -and $td -ge $T.ultD) { $du = $tu - $T.ultU; $dd = $td - $T.ultD } else { $du = $tu; $dd = $td }
-    $du = [math]::Max(0, $du - $saltoU); $dd = [math]::Max(0, $dd - $saltoD)
-    $ru = [math]::Max(0, $du - $su); $rd = [math]::Max(0, $dd - $sd)
+    $du = [math]::Max(0.0, $du - $saltoU); $dd = [math]::Max(0.0, $dd - $saltoD)
+    $ru = [math]::Max(0.0, $du - $su); $rd = [math]::Max(0.0, $dd - $sd)
     if ($ru -gt 0 -or $rd -gt 0) {
         [void](Sumar $Datos.sesion 'Conexiones breves' $ru $rd)
         [void](Sumar $Datos.dia.apps 'Conexiones breves' $ru $rd)
     }
     $dt = [math]::Max(0.2, ($ahora - $T.ultT).TotalSeconds)
     $T.ultU = $tu; $T.ultD = $td; $T.ultT = $ahora; $T.sesU += $du; $T.sesD += $dd
-    if ($Proc.modo -eq 'celular') { $T.celU += $du; $T.celD += $dd; [void](Sumar $Datos.dia 'cel' $du $dd) }
+    # Datos del celular: todo lo medido con una sola red; con dos redes, solo lo que salió por el celular.
+    # Lo que no se pudo atribuir a una conexión («Conexiones breves») cuenta para el celular si las descargas van por él.
+    $cu = $du; $cd = $dd; if ($Red2.iface) { $x = $porSal['celular']; $cd = $(if ($x) { $x[0] } else { 0 }); $cu = $(if ($x) { $x[1] } else { 0 }); if ($Red2.masivo -eq 'celular') { $cd += $rd; $cu += $ru } }
+    if ($Proc.modo -eq 'celular') { $T.celU += $cu; $T.celD += $cd; [void](Sumar $Datos.dia 'cel' $cu $cd) }
     [void]$E.serie.Add(@{ u = [math]::Round($du / $dt); d = [math]::Round($dd / $dt) })
     $vs = { param($k) $x = $porSal[$k]; if ($x) { @{ d = [math]::Round($x[0] / $dt); u = [math]::Round($x[1] / $dt) } } else { @{ d = 0; u = 0 } } }
     [void]$E.serieSal.Add(@{ celular = (& $vs 'celular'); wifi = (& $vs 'wifi') }); while ($E.serieSal.Count -gt 180) { $E.serieSal.RemoveAt(0) }
@@ -1110,7 +1118,7 @@ function Medir {
         $a = $Datos.dia.horas[$kk]; if (-not $a) { $a = [Array]::CreateInstance([double], 48); $Datos.dia.horas[$kk] = $a }
         $a[$hh] += [double]$porApp[$k][0]; $a[$hh + 1] += [double]$porApp[$k][1]
     }
-    if ($Proc.modo -eq 'celular') { $Datos.dia.horasCel[$hh] += $dd; $Datos.dia.horasCel[$hh + 1] += $du }
+    if ($Proc.modo -eq 'celular') { $Datos.dia.horasCel[$hh] += $cd; $Datos.dia.horasCel[$hh + 1] += $cu }
     while ($E.serieApps.Count -gt 300) { $E.serieApps.RemoveAt(0) }
     while ($E.serie.Count -gt 180) { $E.serie.RemoveAt(0) }
     if ($ahora -ge $T.guardar) { Guardar-Dia; $T.guardar = $ahora.AddSeconds(90) }
@@ -1581,20 +1589,24 @@ function Accion($c) {
         }
         'limite-app' {
             if (-not (Nombre-Valido $app)) { throw 'Nombre de programa no válido.' }
-            $mbx = 0.0; [void][double]::TryParse([string]$c.mb, [ref]$mbx)
+            $mbx = 0.0; [void][double]::TryParse([string]$c.mb, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$mbx)
             if ($mbx -gt 0) { $Ajustes.limitesApp[$app] = [math]::Round($mbx, 1); Evento 'info' "Límite para $app con el celular: $([math]::Round($mbx, 1)) MB por día" }
             else { $Ajustes.limitesApp.Remove($app); Evento 'info' "Se quitó el límite de $app" }
             Guardar-Ajustes; $E.limT = [datetime]::MinValue
             return @{ ok = $true }
         }
-        { $_ -in @('marcar-juego', 'desmarcar-juego') } {
+        { $_ -in @('marcar-juego', 'desmarcar-juego', 'no-es-juego', 'quitar-no-juego') } {
             # Un juego marcado va siempre por la vía directa del canal (también por TCP) y activa la prioridad al usar la red.
+            # «No es juego»: el programa no se toma como juego aunque esté al frente con UDP o sea de la lista conocida.
             if (-not (Nombre-Valido $app) -or (Protegido $app)) { throw 'Nombre de programa no válido.' }
-            $l = @($Ajustes.juegos | Where-Object { $_ -ne $app })
+            $l = @($Ajustes.juegos | Where-Object { $_ -ne $app }); $n = @($Ajustes.noJuegos | Where-Object { $_ -ne $app })
             if ($acc -eq 'marcar-juego') { if ($l.Count -ge 50) { throw 'Límite de 50 juegos marcados.' }; $l += $app }
-            $Ajustes.juegos = $l
-            Evento 'info' "$app $(if ($acc -eq 'marcar-juego') { 'marcado como juego: tiene prioridad en la red' } else { 'ya no está marcado como juego' })"
-            Reaplicar
+            if ($acc -eq 'no-es-juego') { if ($n.Count -ge 100) { throw 'Límite de 100 programas.' }; $n += $app }
+            $cambiaRuta = (@($Ajustes.juegos) -join '|') -ne ($l -join '|') -or $ProcesosJuego.ContainsKey($app)
+            $Ajustes.juegos = [object[]]$l; $Ajustes.noJuegos = [object[]]$n
+            Evento 'info' "$app $(switch ($acc) { 'marcar-juego' { 'marcado como juego: tiene prioridad en la red' } 'desmarcar-juego' { 'ya no está marcado como juego' } 'no-es-juego' { 'marcado como «no es juego»: no se toma como partida' } default { 'vuelve a poder tomarse como juego' } })"
+            # El túnel se rehace solo si cambia por dónde va el programa (juegos marcados o de la lista conocida).
+            if ($cambiaRuta) { Reaplicar } else { Guardar-Ajustes }
             return @{ ok = $true }
         }
         default { throw 'Acción no válida.' }
@@ -2043,7 +2055,7 @@ $LectorRedes = {
                 $tipo = switch -regex ("$($ni.NetworkInterfaceType)|$desc|$nombre") {
                     'TetherLibre|Wintun' { 'TetherLibre'; break }
                     '^Wireless' { 'Wi-Fi'; break }
-                    'Remote NDIS|RNDIS|USB' { 'USB'; break }
+                    'Remote NDIS|RNDIS' { 'USB'; break }
                     'Hyper-V|VMware|VirtualBox|vEthernet|Virtual|TAP-|WireGuard|VPN|Tailscale|ZeroTier' { 'Virtual'; break }
                     '^Ethernet' { 'Ethernet'; break }
                     default { 'Otra' }
@@ -2056,7 +2068,7 @@ $LectorRedes = {
                     dns = @($ip.DnsAddresses | ForEach-Object { "$_" } | Where-Object { $_ -notlike 'fec0:*' } | Select-Object -First 4)
                     mac = (($ni.GetPhysicalAddress().GetAddressBytes() | ForEach-Object { $_.ToString('X2') }) -join ':'); velocidad = [double]$ni.Speed
                     metrica = $(if ($cim.rutas.ContainsKey([int]$idx)) { $cim.rutas[[int]$idx] } else { $null })
-                    rx = $rx; tx = $tx; bajada = $(if ($a) { [math]::Max(0, ($rx - $a[0]) / $dt) } else { 0 }); subida = $(if ($a) { [math]::Max(0, ($tx - $a[1]) / $dt) } else { 0 })
+                    rx = $rx; tx = $tx; bajada = $(if ($a) { [math]::Max(0.0, ($rx - $a[0]) / $dt) } else { 0 }); subida = $(if ($a) { [math]::Max(0.0, ($tx - $a[1]) / $dt) } else { 0 })
                     wifi = $wifi[$nombre] })
             }
             # La que lleva el tráfico a internet: la de menor métrica con ruta por defecto (las rutas /1 de un túnel ganan).
@@ -2449,6 +2461,17 @@ function Paso {
             Fase 'esperando' 'Buscando el celular'; $S.capturaCel = $false
         }
         { $_ -eq 'esperando' -or $_ -eq 'reconectando' } {
+            # Si el canal con el celular se perdió y hay un Wi-Fi o cable con internet, a los 10 s el PC deja de retener el
+            # tráfico y usa esa red (con el monitoreo, si está encendido) mientras vuelve el celular; al volver, «canal»
+            # rehace el túnel del celular.
+            if ($S.fase -eq 'reconectando' -and $Proc.modo -eq 'celular' -and ((Get-Date) - $S.cambio).TotalSeconds -ge 10) {
+                $alt = Red-Alterna
+                if ($alt) {
+                    Evento 'aviso' "El celular no responde: mientras vuelve, el PC usa $($alt.tipo) $($alt.red)"
+                    Detener-PC; $E.monitorEspera = [datetime]::MinValue; Monitor
+                    $S.mensaje = "Esperando al celular (mientras tanto, por $($alt.tipo) $($alt.red))"
+                }
+            }
             $r = Buscar-Celular
             if (-not $r.serial) { $S.mensaje = $r.aviso; return }
             $S.prefijo = @('-s', $r.serial); $S.serial = $r.serial
@@ -2758,7 +2781,7 @@ function Pedir-Actualizacion {
         $v = ''; try { if ([IO.File]::ReadAllText((Join-Path $DirActualizacion (Ruta-Local 'scripts\servidor.ps1'))) -match "\`$VersionApp = '([0-9.]+)'") { $v = $Matches[1] } } catch { }
         if ($v -ne $VersionApp) { return "La actualización trae un motor de la versión $v sin su TetherLibre.exe: falta ese archivo." }
     }
-    $lista = (@($p | ForEach-Object { "- $($_.archivo)  ($([math]::Max(1, [math]::Round($_.bytes / 1024))) KB, $(([string]$_.t).Replace('T', ' ')))" })) -join "`n"
+    $lista = (@($p | ForEach-Object { "- $($_.archivo)  ($([math]::Max(1.0, [math]::Round($_.bytes / 1024))) KB, $(([string]$_.t).Replace('T', ' ')))" })) -join "`n"
     $conf = [hashtable]::Synchronized(@{ respuesta = $null; huellas = @{} })
     foreach ($x in $p) { $conf.huellas[$x.archivo] = Huella-Archivo (Join-Path $DirActualizacion (Ruta-Local $x.archivo)) }
     # Se acepta exactamente lo que pide el manifiesto: lo leído ahora debe tener su huella.
@@ -2971,7 +2994,7 @@ function Atender($ctx) {
             }
             if ($null -ne $cuerpo.topeDescargas) {
                 $v = 0.0; if (-not [double]::TryParse([string]$cuerpo.topeDescargas, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or $v -lt 0) { Json $ctx @{ error = 'valor inválido' } 400; return }
-                $Ajustes.topeDescargas = [math]::Min(2000, [math]::Round($v, 1))
+                $Ajustes.topeDescargas = [math]::Min(2000.0, [math]::Round($v, 1))
                 Evento 'info' "Descargas por el Wi-Fi durante la partida: $(if ($Ajustes.topeDescargas -gt 0) { "hasta $($Ajustes.topeDescargas) Mb/s" } else { 'sin tope' })"
             }
             if ($null -ne $cuerpo.juegoCelular) {

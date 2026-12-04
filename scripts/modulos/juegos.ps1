@@ -246,7 +246,10 @@ function Leer-Red-Partida {
 }
 function Ruta-Partidas($ctx, $q) {
     $fin = { param($ctx, $sal) if ($sal.error) { Json $ctx @{ error = $sal.error } 500 } else { Json $ctx $sal.res } }
-    if (-not $q['inicio']) { Diferir $ctx ${function:Leer-Partidas} @($DirDiag, $DirIconos) $fin $null; return }
+    # La lista lleva también qué programas cuentan como juego: los conocidos, los marcados y los que no son juego.
+    $finLista = { param($ctx, $sal) if ($sal.error) { Json $ctx @{ error = $sal.error } 500; return }
+        $sal.res.conocidos = $ProcesosJuego; $sal.res.marcados = @($Ajustes.juegos); $sal.res.noJuegos = @($Ajustes.noJuegos); Json $ctx $sal.res }
+    if (-not $q['inicio']) { Diferir $ctx ${function:Leer-Partidas} @($DirDiag, $DirIconos) $finLista $null; return }
     $ok = { param($t) [string]$t -match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$' }
     if (-not (& $ok $q['inicio']) -or -not (& $ok $q['fin'])) { Json $ctx @{ error = 'fecha inválida' } 400; return }
     Diferir $ctx ${function:Leer-Red-Partida} @($DirDiag, [string]$q['inicio'], [string]$q['fin']) $fin $null

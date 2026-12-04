@@ -40,6 +40,7 @@ function Detectar-Juego {
     $marcados = @($Ajustes.juegos); $tp = $null
     foreach ($c in @($E.snap)) {
         $a = [string]$c.app
+        if (@($Ajustes.noJuegos) -contains $a) { continue }
         if (-not $a -or [string]$c.red -ne 'udp' -or @('53', '123', '443', '1900', '3478', '5353') -contains [string]$c.puerto) { continue }
         if (-not (Destino-Valido ([string]$c.ip))) { continue }
         # El juego de la partida en curso sigue siéndolo aunque se cambie de ventana, hasta 10 min sin volver al frente.
@@ -75,7 +76,7 @@ function Pisos {
     # de media línea (en una línea lenta el piso fijo dejaría al juego sin espacio).
     # Un Wi-Fi sin medir con «Medir velocidad» usa los pisos fijos: la mayor velocidad vista puede ser de otro Wi-Fi.
     $c = if ($Prio.redReg -eq 'wifi' -and -not (Wifi-Medido)) { @{ d = 0; u = 0 } } else { Capacidad-Red $Prio.redReg }
-    $d = [math]::Max(125000, 0.1 * [double]$c.d); $u = [math]::Max(64000, 0.1 * [double]$c.u)
+    $d = [math]::Max(125000.0, 0.1 * [double]$c.d); $u = [math]::Max(64000.0, 0.1 * [double]$c.u)
     if ([double]$c.d -gt 0) { $d = [math]::Min($d, 0.5 * [double]$c.d) }; if ([double]$c.u -gt 0) { $u = [math]::Min($u, 0.5 * [double]$c.u) }
     return @{ d = $d; u = $u }
 }
@@ -116,7 +117,7 @@ function Cola-Red([string]$red) {
         }
         if ($todo.Count -ge 5 -and $ult) {
             $med = Mediana-De $todo
-            $q = @{ cola = $(if ($rec.Count) { Mediana-De $rec } else { $null }); cola10 = $(if ($diez.Count -ge 3) { Mediana-De $diez } else { $null }); normal = $med; umbral = [math]::Min(30, [math]::Max(15, 15 + 2 * $med)); perdidas = $perd
+            $q = @{ cola = $(if ($rec.Count) { Mediana-De $rec } else { $null }); cola10 = $(if ($diez.Count -ge 3) { Mediana-De $diez } else { $null }); normal = $med; umbral = [math]::Min(30.0, [math]::Max(15.0, 15 + 2 * $med)); perdidas = $perd
                 ping = [double]$ult.v; destino = [string]$ult.d; base = $x.min[[string]$ult.d] }
         }
     }
@@ -138,6 +139,8 @@ function Top-Apps {
 function Texto-Vel([double]$b) { if ($b -ge 125000) { return "$([math]::Round($b * 8 / 1e6, 1)) Mb/s" }; return "$([math]::Round($b * 8 / 1e3)) kb/s" }
 function Techo-Red([string]$red) {
     # Lo más que pueden usar las demás apps en partida: el 85 % de la línea (0 = no se conoce la línea: sin techo).
+    # Un Wi-Fi sin medir no tiene techo: la mayor velocidad vista puede ser mucho menor que la real.
+    if ($red -eq 'wifi' -and -not (Wifi-Medido)) { return @{ d = 0; u = 0 } }
     $c = Capacidad-Red $red
     return @{ d = $(if ([double]$c.d -gt 0) { 0.85 * [double]$c.d } else { 0 }); u = $(if ([double]$c.u -gt 0) { 0.85 * [double]$c.u } else { 0 }) }
 }
@@ -186,7 +189,7 @@ function Ajustar-Limite {
         if ($alta -and ($ahora - $Prio.cambioT).TotalSeconds -ge 2) {
             # Cola alta: la dirección que se está usando queda con una parte de lo que usa de verdad (más recorte cuanto más
             # alta la cola; 70 % si se perdieron dos paquetes).
-            $f = if ($null -ne $q.cola -and $q.cola -gt $q.umbral) { 0.85 - 0.35 * [math]::Min(1, ($q.cola - $q.umbral) / $q.umbral) } else { 0.7 }
+            $f = if ($null -ne $q.cola -and $q.cola -gt $q.umbral) { 0.85 - 0.35 * [math]::Min(1.0, ($q.cola - $q.umbral) / $q.umbral) } else { 0.7 }
             $antes = "$(if ($Prio.limD) { Texto-Vel $Prio.limD } else { 'libre' })/$(if ($Prio.limU) { Texto-Vel $Prio.limU } else { 'libre' })"; $hubo = $false
             if ($Prio.usoD -gt $pz.d -and ($Prio.limD -le 0 -or $Prio.usoD -gt 0.3 * $Prio.limD)) { $Prio.limD = [math]::Max($pz.d, $f * $Prio.usoD); $hubo = $true }
             if ($Prio.usoU -gt $pz.u -and ($Prio.limU -le 0 -or $Prio.usoU -gt 0.3 * $Prio.limU)) { $Prio.limU = [math]::Max($pz.u, $f * $Prio.usoU); $hubo = $true }
@@ -391,6 +394,13 @@ function Revisar-Prioridad {
     Aplicar-Tope
     Anotar-Partida
 }
+function Serie-Segundos([string]$red) {
+    # Una muestra por segundo de los últimos 2 min (la última de cada segundo), para la gráfica de Modo juego.
+    $l = $Red2.muestras[$red]; if (-not $l) { return @() }
+    $ahora = [DateTime]::Now; $por = [ordered]@{}
+    foreach ($m in $l.ToArray()) { $s = [int][math]::Floor(($ahora - $m.t).TotalSeconds); if ($s -le 120) { $por[[string](120 - $s)] = [math]::Round([double]$m.v, 1) } }
+    return @($por.Values)
+}
 function Estado-Prioridad {
     $p = Puente-De (Red-Compartida); $red = Red-Compartida
     return [ordered]@{
@@ -400,7 +410,7 @@ function Estado-Prioridad {
         manual = [bool]($Ajustes.prioManual.d -gt 0 -or $Ajustes.prioManual.u -gt 0); limD = [math]::Round([double]$Prio.limD); limU = [math]::Round([double]$Prio.limU)
         usoD = [math]::Round([double]$Prio.usoD); usoU = [math]::Round([double]$Prio.usoU); conexiones = $(if ($p) { $p.Abiertas } else { 0 })
         base = $Prio.base; actual = $Prio.actual; cola = $Prio.cola; umbral = $Prio.umbral; recortes = [int]$Prio.recortes; ahorro = [string]$Prio.ahorro
-        serie = @($(if ($Red2.muestras[$red]) { $Red2.muestras[$red].ToArray() | Where-Object { ([DateTime]::Now - $_.t).TotalSeconds -le 120 } | Select-Object -Last 120 | ForEach-Object { [math]::Round([double]$_.v, 1) } }))
+        serie = @(Serie-Segundos $red)
         medido = $(if ($Prio.destino) { "ping ICMP a $($Prio.destino) por $(Nombre-Red $red)" } else { '' }); red = $red; capacidad = (Capacidad-Red $red); top = @(Top-Apps)
         soloWifi = [bool]($Proc.modo -eq 'monitor' -and $Prio.puenteWifi)
         partida = $(if ($Prio.partidaDesde) { [ordered]@{ juego = $Prio.partidaJuego; desde = $Prio.partidaDesde.ToString('yyyy-MM-ddTHH:mm:ss'); muestras = $Prio.pp.Count } } else { $null })
@@ -459,8 +469,13 @@ function Metricas-Enlace([string]$k) {
     # Último minuto: mediana, p95, jitter (diferencia media entre muestras seguidas), pérdida y puntaje (menor es mejor).
     $x = Muestras-Vivas $k 60
     $l = @(if ($x) { $x.lista })
-    # Muestras sin ningún destino que responda (p. ej. el Wi-Fi sin IP): la red está caída.
-    if ($l.Count -lt 3 -and $x -and $x.total -ge 3 -and -not $x.min.Count) { return [ordered]@{ n = $x.total; mediana = $null; p95 = $null; jitter = $null; perdida = 100; puntaje = 1e6; caida = $true } }
+    if ($x -and $x.min.Count) { $Red2['respondio' + $k] = $true }
+    # Muestras sin ningún destino que responda: si esa red ya respondió en la sesión (p. ej. el Wi-Fi sin IP), está caída; si
+    # nunca respondió (el operador filtra el ping), no se juzga por el ping.
+    if ($l.Count -lt 3 -and $x -and $x.total -ge 3 -and -not $x.min.Count) {
+        if ($Red2['respondio' + $k]) { return [ordered]@{ n = $x.total; mediana = $null; p95 = $null; jitter = $null; perdida = 100; puntaje = 1e6; caida = $true } }
+        return [ordered]@{ n = $x.total; mediana = $null; p95 = $null; jitter = $null; perdida = 0; puntaje = 500; caida = $false; sinPing = $true }
+    }
     if ($l.Count -lt 3) { return $null }
     $v = @($l | ForEach-Object { [double]$_.v }); $ok = @($v | Where-Object { $_ -ge 0 })
     $ult = @($v | Select-Object -Last 3); $caida = @($ult | Where-Object { $_ -ge 0 }).Count -eq 0
@@ -504,7 +519,7 @@ function Mover-Conexiones([string]$sel, [string]$tag) {
         # sing-box da la hora con nanosegundos; .NET lee hasta 7 decimales.
         $ini = [DateTimeOffset]::MinValue; if (-not [DateTimeOffset]::TryParse(([string]$c.start -replace '(\.\d{7})\d+', '$1'), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$ini)) { continue }
         # Solo la bajada: una subida en vivo (p. ej. una transmisión) no se corta.
-        $seg = [math]::Max(1, ($ahora - $ini.UtcDateTime).TotalSeconds); $baj = [double]$c.download
+        $seg = [math]::Max(1.0, ($ahora - $ini.UtcDateTime).TotalSeconds); $baj = [double]$c.download
         if ($baj -lt 1MB -or $baj / $seg -lt 125000) { continue }
         try { [void](Clash 'DELETE' "/connections/$($c.id)"); $n++ } catch { }
     }
@@ -550,9 +565,11 @@ function Revisar-Redes {
     # Pings ICMP: el del Wi-Fi o cable sale desde su IP de ahora (si cambia, el hilo usa la nueva); el del celular, desde el celular.
     $Red2.rapido = [bool]$Prio.partidaDesde
     $Red2.ipWifi = if ($cel -and $Red2.iface) { [string](@(@($Redes.lista | Where-Object { $_.nombre -eq $Red2.iface }) | ForEach-Object { @($_.ipv4)[0] -replace '/.*$', '' }) | Select-Object -First 1) } elseif ($soloWifi) { $a = Red-Alterna; if ($a) { $a.ip } else { '' } } else { '' }
-    if (-not @($Red2.destinos).Count) { $Red2.destinos = [object[]]@('1.1.1.1', '8.8.8.8') }
+    # Ojo: @($null).Count es 1 en PowerShell; sin destinos los hilos de ping no miden nada.
+    if (-not @(@($Red2.destinos) | Where-Object { $_ }).Count) { $Red2.destinos = [object[]]@('1.1.1.1', '8.8.8.8') }
     $Red2.medirPc = ([bool]$Red2.ipWifi -or ($cel -and [bool]$Red2.iface)) -and $Modulos.Contains('prioridad') -and (Cargar-Puente)
-    $Red2.medirCel = $cel -and [bool]($Red2.iface -or $Prio.partidaDesde)
+    # El ping del celular se mide siempre (1 por segundo fuera de partida): así su mínimo ya se conoce al empezar a jugar.
+    $Red2.medirCel = $cel
     foreach ($h in @(@('hiloPc', 'medirPc'), @('hiloCel', 'medirCel'))) {
         $x = $Red2[$h[0]]; if ($x -and $x.asinc.IsCompleted) { Liberar-Hilo $x; $Red2[$h[0]] = $null; $x = $null }
         if ($Red2[$h[1]] -and -not $x) { $Red2[$h[0]] = $(if ($h[0] -eq 'hiloPc') { Iniciar-Hilo ${function:Icmp-Pc} @($Red2, $Hilos) } else { Iniciar-Hilo ${function:Icmp-Celular} @($Red2, $Hilos, $AdbExe, [string[]]@($S.prefijo)) }) }
@@ -598,7 +615,8 @@ function Revisar-Redes {
         return -not (& $trafico $k) }
     $modo = [string]$Ajustes.modoRedes
     $cw = Capacidad-Red 'wifi'; $cc = $Ajustes.capacidad
-    $rap = if ([double]$cw.d -gt 0 -and [double]$cc.d -gt 1.2 * [double]$cw.d) { 'celular' } else { 'wifi' }
+    # El celular solo es la «más rápida» si el Wi-Fi está medido (lo visto en un Wi-Fi poco usado no es su velocidad).
+    $rap = if ((Wifi-Medido) -and [double]$cc.d -gt 1.2 * [double]$cw.d) { 'celular' } else { 'wifi' }
     if ((& $fuera $rap) -and -not (& $fuera (& $otraDe $rap))) { $rap = & $otraDe $rap }
     if ($Prio.partidaDesde) {
         # En partida la red del juego queda fija; solo cambia si se cae del todo (y no vuelve hasta que termine).
@@ -628,7 +646,7 @@ function Revisar-Redes {
             if ($fijo) { $mejor = 'celular' }
             if ($mejor -ne $act) {
                 $gana = $m[$act].puntaje - $m[$mejor].puntaje
-                if ($fijo -or $m[$act].caida -or $gana -ge [math]::Max(15, 0.2 * $m[$act].puntaje)) { $Red2.veces = [int]$Red2.veces + 1 } else { $Red2.veces = 0 }
+                if ($fijo -or $m[$act].caida -or $gana -ge [math]::Max(15.0, 0.2 * $m[$act].puntaje)) { $Red2.veces = [int]$Red2.veces + 1 } else { $Red2.veces = 0 }
                 if ($fijo -or ($Red2.veces -ge 3 -and ($m[$act].caida -or -not $Red2.elegida -or ($ahora - $Red2.cambioT).TotalMinutes -ge 10))) {
                     $Red2.juego = $mejor; $Red2.cambioT = $ahora; $Red2.veces = 0; $Red2.elegida = $true
                     $d = { param($k) $x = $m[$k]; if ($x.mediana -ne $null) { "ping $([math]::Round($x.mediana)) ms, p95 $([math]::Round($x.p95)) ms, jitter $($x.jitter) ms, pérdida $($x.perdida) %" } else { 'sin respuesta' } }

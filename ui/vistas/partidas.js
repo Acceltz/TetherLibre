@@ -40,7 +40,26 @@
       return tr;
     });
     abiertas.clear();
+    pintarApps(r);
     llenar('pt-lista', ...(filas.length ? filas : [h('tr', null, h('td', { class: 'vacio', colSpan: 11 }, 'Todavía no hay partidas. Se registran solas al jugar con la prioridad del juego disponible (datos del celular o monitoreo de red encendido).'))]));
+  }
+  // Qué cuenta como juego: los de la lista de TetherLibre, los marcados, los detectados en una partida y los que no son juego.
+  async function marcar(app, accion, texto) {
+    try { await api('accion', { accion, app }); TL.aviso(texto); pintar(await api('juegos/partidas', null, 30000)); } catch (e) { TL.aviso('No se pudo cambiar: ' + e.message); }
+  }
+  function pintarApps(r) {
+    const con = r.conocidos || {}, marc = r.marcados || [], no = r.noJuegos || [], cuenta = {};
+    (r.lista || []).forEach((p) => { if (p.app) cuenta[p.app] = (cuenta[p.app] || 0) + 1; });
+    const apps = [...new Set([...Object.keys(con), ...marc, ...no, ...Object.keys(cuenta)])];
+    const filas = apps.map((a) => {
+      const esNo = no.includes(a), conocido = a in con, marcado = marc.includes(a);
+      const por = esNo ? 'marcado por ti como «no es juego»' : marcado ? 'marcado por ti como juego' : conocido ? 'juego conocido por TetherLibre' : 'detectado en una partida (estaba al frente con tráfico de juego)';
+      const btn = esNo ? h('button', { class: 'btn mini', on: { click: () => marcar(a, 'quitar-no-juego', a + ' vuelve a contar como juego.') } }, 'Es juego')
+        : h('button', { class: 'btn mini', on: { click: () => marcar(a, 'no-es-juego', a + ' ya no se toma como juego.') } }, 'No es juego');
+      return { orden: (esNo ? 2 : conocido && !cuenta[a] && !marcado ? 1 : 0), fila: h('tr', null, h('td', null, con[a] || a.replace(/\.exe$/i, '')), h('td', { class: 'mono' }, a),
+        h('td', { class: esNo ? 'tenue' : 'ok-t' }, esNo ? 'No es juego' : 'Juego'), h('td', null, por), h('td', { class: 'num' }, String(cuenta[a] || 0)), h('td', { class: 'num' }, btn)) };
+    }).sort((x, y) => x.orden - y.orden).map((x) => x.fila);
+    llenar('pt-apps', ...filas);
   }
   TL.vista('partidas', {
     grupo: 'juegos', titulo: 'Partidas', posicion: 1, cadencia: 30000,

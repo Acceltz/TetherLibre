@@ -449,7 +449,7 @@
     const mid = velo.estado === 'midiendo'; $('p-medir').disabled = mid;
     $('p-medir-res').className = velo.estado === 'error' ? 'mal-t' : mid ? 'medio-t' : 'tenue';
     $('p-medir-res').textContent = mid ? 'Midiendo ' + (velo.titulo || '') + ' (' + (velo.fase === 'subida' ? 'subida' : 'bajada') + ')' + (velo.d ? ': bajada ' + bits(velo.d) : '') + (velo.u ? ' · subida ' + bits(velo.u) : '') + '…'
-      : velo.estado === 'listo' ? (velo.titulo || '') + ' · ' + hora(velo.t) + ': bajada ' + bits(velo.d) + ' y subida ' + bits(velo.u) + '.'
+      : velo.estado === 'listo' ? (velo.titulo || '') + ' · ' + hora(velo.t) + ': bajada ' + bits(velo.d) + (velo.nota ? '; ' + velo.nota + '.' : ' y subida ' + bits(velo.u) + '.')
       : velo.estado === 'error' ? 'No se pudo medir ' + (velo.titulo || '') + ': ' + velo.error
       : 'Mide la bajada y la subida de una red sola (unos 15 s; gasta datos de esa red).';
   }
@@ -1021,6 +1021,7 @@
     const seg = r.segunda || {}, nom = (k) => (k === 'wifi' ? (seg.tipo || 'Wi-Fi') + (seg.red ? ' · ' + seg.red : '') : 'Datos del celular');
     if (!r.activa) return [dato('Estado', 'midiendo las dos redes…', 'tenue')];
     const fila = (k, m) => !m ? dato(nom(k), 'midiendo…', 'tenue')
+      : m.sinPing ? dato(nom(k), 'no responde ping: se reparte por velocidad', 'tenue')
       : dato(nom(k), m.caida || m.mediana == null ? 'sin respuesta' : 'ping ' + nf1.format(m.mediana) + ' ms · p95 ' + nf1.format(m.p95) + ' ms · jitter ' + nf1.format(m.jitter) + ' ms · pérdida ' + nf1.format(m.perdida) + ' %',
         m.caida || m.perdida > 2 || m.jitter > 30 ? 'mal-t' : m.p95 < 120 ? 'ok-t' : 'medio-t');
     const cap = (c) => (c && c.d > 0 ? bits(c.d) + ' / ' + bits(c.u) : 'sin medir'), otra = (k) => (k === 'wifi' ? 'celular' : 'wifi');
@@ -1066,7 +1067,7 @@
   function dibujarPing(cv, serie) {
     if (!cv || cv.offsetParent === null) return;
     const { g, w, alto, css } = lienzo(cv);
-    const n = 60, ok = serie.filter((v) => v >= 0);
+    const n = Math.max(60, serie.length), ok = serie.filter((v) => v >= 0);
     const { x0, y, abajo } = ejes(g, css, w, alto, Math.max(0, ...ok), false, [[0, '−2 min'], [0.5, '−1 min'], [1, 'ahora']], (v) => Math.round(v) + ' ms');
     const x = (i) => w - ((serie.length - 1 - i) * (w - x0)) / (n - 1);
     g.strokeStyle = css.getPropertyValue('--acento').trim(); g.lineWidth = 1.5; g.beginPath();

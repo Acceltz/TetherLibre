@@ -17,7 +17,8 @@ VELO={'estado':'sin medir','redes':{'pc':'La que usa el PC ahora','celular':'Dat
 PNG='data:image/png;base64,'+base64.b64encode(bytes.fromhex('89504e470d0a1a0a0000000d4948445200000001000000010806000000'+'1f15c4890000000d49444154789c6360f8cfc0000003010100c9fe92ef0000000049454e44ae426082')).decode()
 PART={'lista':[{'inicio':'2026-12-03 20:00:00','fin':'2026-12-03 20:25:00','juego':'League of Legends','app':'League of Legends.exe','minutos':'25','red_juego':'celular','nombre_red':'Datos del celular','mediana_ms':'44','p95_ms':'59','jitter_ms':'3.1','perdida_pct':'0','picos':'1','prioridad':'si'},
   {'inicio':'2026-01-01 21:00:00','fin':'2026-01-01 21:23:00','juego':'Vuze','app':'','minutos':'23','red_juego':'wifi','mediana_ms':'231','p95_ms':'267','jitter_ms':'23.8','perdida_pct':'0','picos':'41','prioridad':'si'}],
-  'iconos':{'League of Legends.exe':PNG}}
+  'iconos':{'League of Legends.exe':PNG},'conocidos':{'League of Legends.exe':'League of Legends','cs2.exe':'Counter-Strike 2'},'marcados':['Raro.exe'],'noJuegos':['Vuze.exe']}
+PART['lista'][1]['app']='Vuze.exe'
 DET=[{'minuto':'20:00','ping':44,'perdida':0,'cola':3,'bajada':5000,'subida':300,'demas':0,'limite':9600,'capacidad':'48000','red':'celular','nombre':'Datos del celular','demasPor':'wifi','masUso':'steam.exe 900 kb/s','ahorro':'encendido','prioridad':'si'},
   {'minuto':'20:01','ping':46,'perdida':1.2,'cola':5,'bajada':4000,'subida':200,'demas':0,'limite':None,'capacidad':'48000','red':'celular','nombre':'Datos del celular','demasPor':'wifi','masUso':'','ahorro':'encendido','prioridad':'si'}]
 POST=[]; PEDIDOS=[]
@@ -31,6 +32,7 @@ def manejar10n(route, request):
     if p=='/api/juegos/partidas':
         q=parse_qs(u.query); PEDIDOS.append(q)
         return J(DET if 'inicio' in q else PART)
+    if request.method=='POST' and p=='/api/accion': POST.append(json.loads(request.post_data)); return J({'ok':True})
     if request.method=='POST' and p=='/api/ajustes': POST.append(json.loads(request.post_data)); return J({'ok':True})
     return manejar2(route, request)
 txt=lambda pg, s: ' | '.join(pg.eval_on_selector_all(s+' > *','d=>d.map(x=>x.innerText.replace(/\\n/g,": "))'))
@@ -60,6 +62,10 @@ with sync_playwright() as pw:
     pg.click('#subnav button[data-v="partidas"]'); pg.wait_for_timeout(1500)
     filas=pg.locator('#pt-lista tr').count(); img=pg.locator('#pt-lista img.icono-juego').count()
     print('partidas: dos filas, icono del juego que lo tiene:', ok(filas==2 and img==1), filas, img, txt(pg,'#pt-lista tr:first-child')[:200])
+    apps=pg.eval_on_selector_all('#pt-apps tr','t=>t.map(x=>x.children[1].textContent+"="+x.children[2].textContent)')
+    print('qué cuenta como juego: conocidos, marcados y no juegos:', ok(set(apps)=={'League of Legends.exe=Juego','cs2.exe=Juego','Raro.exe=Juego','Vuze.exe=No es juego'} and apps[-1]=='Vuze.exe=No es juego'), apps)
+    POST.clear(); pg.click('#pt-apps tr:has-text("Raro.exe") button'); pg.wait_for_timeout(800); pg.click('#pt-apps tr:has-text("Vuze.exe") button'); pg.wait_for_timeout(800)
+    print('qué cuenta como juego: botones:', ok({'accion':'no-es-juego','app':'Raro.exe'} in POST and {'accion':'quitar-no-juego','app':'Vuze.exe'} in POST), POST)
     pg.click('#pt-lista tr:first-child button'); pg.wait_for_timeout(1500)
     det=pg.locator('#pt-lista table.detalle tbody tr').count(); q=PEDIDOS[-1]
     print('ver la red: minuto a minuto con su rango:', ok(det==2 and q.get('inicio')==['2026-12-03 20:00:00'] and q.get('fin')==['2026-12-03 20:25:00']), det, q, txt(pg,'#pt-lista table.detalle tbody tr:first-child')[:250])

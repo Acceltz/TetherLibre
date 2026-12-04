@@ -14,6 +14,8 @@ foreach ($caso in @(@('directo', ''), @('por la entrada con clave', 'http://127.
     Ver "$($caso[0]): mide bajada y subida" ($V.estado -eq 'listo' -and $V.d -gt 1e6 -and $V.u -gt 1e5) "$($V.estado) $($V.error) d=$($V.d) u=$($V.u)"
 }
 $V = [hashtable]::Synchronized(@{ estado = 'midiendo' }); Prueba-Velocidad $V 'http://127.0.0.1:18931' 'u' 'mala' $base
-Ver 'clave mala: no mide' ($V.estado -eq 'error') "$($V.estado) d=$($V.d)"
+Ver 'clave mala: no mide y dice la causa de fondo' ($V.estado -eq 'error' -and $V.error -notmatch 'uno o varios|one or more') "$($V.estado) $($V.error)"
+$V = [hashtable]::Synchronized(@{ estado = 'midiendo' }); Prueba-Velocidad $V '' 'u' 'c' "http://${ip}:1"
+Ver 'servidor que no responde: error con la causa' ($V.estado -eq 'error' -and $V.error -and $V.error -notmatch 'uno o varios|one or more') $V.error
 Stop-Process -Id $p.Id, $sb.Id -Force
 "FALLAS: $script:fallas"
