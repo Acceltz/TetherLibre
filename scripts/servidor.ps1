@@ -24,7 +24,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.02.2'
-$RevServidor = '10o'
+$RevServidor = '10p'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -70,7 +70,7 @@ $Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [date
 $Ses  = @{ usuario = $null; clave = $null; api = $null }
 $T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
 $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
-           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; adbReiniciando = $false; bloqueoTun = [datetime]::MinValue; tunMsg = ''
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); actError = ''; confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
@@ -325,7 +325,11 @@ function Ejecutar([string]$exe, [string[]]$argumentos, [int]$ms = 8000) {
     return @{ codigo = $p.ExitCode; texto = $txt }
 }
 
-function Adb([string[]]$a, [int]$ms = 8000) { return Ejecutar $AdbExe (@($S.prefijo) + @($a)) $ms }
+function Adb([string[]]$a, [int]$ms = 8000) {
+    # Mientras adb se reinicia ninguna orden lo usa: un cliente nuevo lo volvería a abrir a medias.
+    if ($E.adbReiniciando) { return @{ codigo = -1; texto = 'adb se está reiniciando' } }
+    return Ejecutar $AdbExe (@($S.prefijo) + @($a)) $ms
+}
 
 function Ultimas([string]$archivo, [int]$n = 4) {
     try {
@@ -482,11 +486,42 @@ function Guardar-IdentidadAdb {
 function Iniciar-ServidorAdb {
     if ($E.adbListo) { return }
     Guardar-IdentidadAdb
-    # Se arranca sin redirigir la salida: con salida redirigida, adb puede dejar colgado al que lo llama.
-    $E.adbPrevio = @(Get-Process -Name 'adb' -ErrorAction SilentlyContinue).Count -gt 0
-    $p = Start-Process -FilePath $AdbExe -ArgumentList 'start-server' -WindowStyle Hidden -PassThru
-    [void]$p.WaitForExit(15000)
+    # Un adb que quedó vivo de TetherLibre (cierre brusco, motor anterior) no cuenta como de otro programa.
+    $E.adbPrevio = @(Get-Process -Name 'adb' -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.Path -or -not $_.Path.StartsWith($DirBin, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    Abrir-ServidorAdb $AdbExe
     $E.adbListo = $true
+}
+
+function Abrir-ServidorAdb([string]$adb) {
+    # Se arranca sin redirigir la salida: con salida redirigida, adb puede dejar colgado al que lo llama.
+    $o = @{ FilePath = $adb; ArgumentList = 'start-server'; PassThru = $true }
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { $o.WindowStyle = 'Hidden' }
+    $p = Start-Process @o
+    [void]$p.WaitForExit(15000)
+}
+
+function Trabajo-Adb($sal, [string]$Defs, [string]$adb, [string[]]$antes) {
+    . ([scriptblock]::Create($Defs))
+    try {
+        foreach ($o in $antes) { [void](Ejecutar $adb ($o -split "`t") 5000) }
+        [void](Ejecutar $adb @('kill-server') 8000)
+        Abrir-ServidorAdb $adb
+    } catch { $sal.error = $_.Exception.Message }
+}
+
+function Reiniciar-Adb([string]$motivo, $ctx = $null, [string[]]$antes = @()) {
+    # adb puede quedarse sin ver el celular aunque esté conectado: en un hilo se cierra su servicio y se abre uno nuevo
+    # (con adb colgado tarda hasta ~35 s y el motor sigue atendiendo); mientras tanto «esperando» no consulta adb.
+    # $antes: órdenes de adb que van primero (argumentos separados por tabulador).
+    if ($E.adbReiniciando) { if ($ctx) { try { Json $ctx @{ ok = $true } } catch { } }; return }
+    $E.adbReiniciando = $true
+    Diferir $ctx ${function:Trabajo-Adb} @((Defs @('Citar', 'Ejecutar', 'Abrir-ServidorAdb')), $AdbExe, $antes) {
+        param($ctx, $sal, $motivo)
+        $E.adbReiniciando = $false; if ($S.sinCel) { $S.sinCel = Get-Date }
+        if ($sal.error) { Evento 'error' "No se pudo reiniciar adb: $($sal.error)" } else { Evento 'info' "Se reinició adb ($motivo)" }
+        if ($ctx) { Json $ctx @{ ok = $true } }
+    } $motivo
 }
 
 function Buscar-Celular {
@@ -582,10 +617,10 @@ function Captura-Celular {
     } catch { }
 }
 
+function Ordenes-Celular { return @(@('shell', "killall $ExeCel 2>/dev/null || pkill -f 'tetherlibre-s[b]' 2>/dev/null; true"), @('forward', '--remove', "tcp:$PuertoCanal")) }
 function Detener-Celular {
     if (-not (Test-Path $AdbExe) -or $S.prefijo.Count -eq 0) { return }
-    [void](Adb @('shell', "killall $ExeCel 2>/dev/null || pkill -f 'tetherlibre-s[b]' 2>/dev/null; true") 5000)
-    [void](Adb @('forward', '--remove', "tcp:$PuertoCanal") 5000)
+    foreach ($o in (Ordenes-Celular)) { [void](Adb $o 5000) }
 }
 
 function Config-Celular {
@@ -884,12 +919,33 @@ function Iniciar-PC([string]$modo) {
 }
 
 function Detener-PC {
-    if ($Proc.pc -and -not $Proc.pc.HasExited) { try { Stop-Process -Id $Proc.pc.Id -Force } catch { } }
+    # Se espera (hasta 5 s) a que sing-box termine de verdad: abrir el adaptador nuevo mientras el anterior aún se cierra
+    # puede dejar el controlador de Windows (Wintun) a medio descargar.
+    $viejos = @()
+    if ($Proc.pc -and -not $Proc.pc.HasExited) { $viejos += $Proc.pc }
     $Proc.pc = $null; $Proc.modo = $null
     Parar-Puente
-    Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($DirBin, [StringComparison]::OrdinalIgnoreCase) } |
-        ForEach-Object { try { Stop-Process -Id $_.Id -Force } catch { } }
+    $viejos += @(Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($DirBin, [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($p in $viejos) { try { Stop-Process -Id $p.Id -Force } catch { } }
+    $hasta = (Get-Date).AddSeconds(5)
+    foreach ($p in $viejos) { $ms = [int]($hasta - (Get-Date)).TotalMilliseconds; if ($ms -gt 0) { try { [void]$p.WaitForExit($ms) } catch { } } }
+}
+
+function Revisar-Tun([string]$errores) {
+    # Error 654 de Windows: no deja crear el adaptador (Wintun) mientras el controlador anterior sigue en memoria. Reintentar
+    # cada 30 s no sirve; se espera 3 min entre intentos y se avisa que hay que reiniciar Windows.
+    if ($errores -notmatch 'anterior del controlador|previous version of the driver|prior unload') { return $false }
+    $E.bloqueoTun = (Get-Date).AddMinutes(3)
+    $E.tunMsg = 'Windows no deja crear el adaptador de TetherLibre: el controlador anterior sigue en memoria. Reinicia Windows. Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos.'
+    return $true
+}
+
+function Aviso-Tun { if ($E.bloqueoTun -ne [datetime]::MinValue) { return $E.tunMsg }; return '' }
+
+function Tun-Funciona {
+    if ($E.bloqueoTun -eq [datetime]::MinValue) { return }
+    $E.bloqueoTun = [datetime]::MinValue; Evento 'info' 'El adaptador de TetherLibre volvió a funcionar'
 }
 
 function Detener-Todo {
@@ -2421,10 +2477,12 @@ function Arq([string]$abi) {
 function Monitor {
     # Monitoreo con la red normal del PC mientras los datos del celular están apagados.
     if (-not $Ajustes.monitoreo) { return }
-    if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'monitor') { return }
-    if ((Get-Date) -lt $E.monitorEspera) { return }
+    if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'monitor') { if (((Get-Date) - $Proc.inicioPc).TotalSeconds -ge 15) { Tun-Funciona }; return }
+    if ((Get-Date) -lt $E.monitorEspera -or (Get-Date) -lt $E.bloqueoTun) { return }
     if ($Proc.modo -eq 'monitor' -and $Proc.pc -and $Proc.pc.HasExited -and ((Get-Date) - $Proc.inicioPc).TotalSeconds -lt 15) {
-        Evento 'error' "El monitoreo de red se cerró al arrancar; se reintenta en 30 s. $(Ultimas 'pc-errores.log')"
+        $u = Ultimas 'pc-errores.log'
+        if (Revisar-Tun $u) { Evento 'error' $E.tunMsg; $Proc.pc = $null; $Proc.modo = $null; $E.monitorEspera = $E.bloqueoTun; return }
+        Evento 'error' "El monitoreo de red se cerró al arrancar; se reintenta en 30 s. $u"
         $Proc.pc = $null; $E.monitorEspera = (Get-Date).AddSeconds(30); return
     }
     if (-not (Verificar-Paquete 'win')) {
@@ -2441,6 +2499,7 @@ function Monitor {
 function Paso {
     if (-not $S.quiere) {
         if ($S.fase -ne 'detenido' -and $S.fase -ne 'error') { Detener-Todo; Fase 'detenido' 'Datos del celular apagados'; Evento 'info' 'Datos del celular apagados' }
+        elseif ($S.fase -eq 'error' -and $S.mensaje -eq $E.tunMsg) { Fase 'detenido' 'Datos del celular apagados' }
         Monitor
         return
     }
@@ -2458,6 +2517,7 @@ function Paso {
             if (-not (Asegurar-Paquete 'win')) { return }
             $Seg.integridad = 'verificada'
             Iniciar-ServidorAdb
+            $S.sinCel = $null; $S.adbAuto = 0
             Fase 'esperando' 'Buscando el celular'; $S.capturaCel = $false
         }
         { $_ -eq 'esperando' -or $_ -eq 'reconectando' } {
@@ -2472,8 +2532,21 @@ function Paso {
                     $S.mensaje = "Esperando al celular (mientras tanto, por $($alt.tipo) $($alt.red))"
                 }
             }
+            if ($E.adbReiniciando) { $S.mensaje = 'Reiniciando adb'; return }
             $r = Buscar-Celular
-            if (-not $r.serial) { $S.mensaje = $r.aviso; return }
+            if (-not $r.serial) {
+                $S.mensaje = $r.aviso
+                # adb que no ve el celular (o lo ve sin responder): a los 20 s se reinicia, hasta 3 veces mientras no aparezca.
+                # Sin autorizar no se toca (lo resuelve el usuario aceptando el aviso en el celular), ni un adb de otro programa.
+                if ($r.aviso -like 'Acepta*' -or $E.adbPrevio) { $S.sinCel = $null; return }
+                if (-not $S.sinCel) { $S.sinCel = Get-Date; return }
+                if (((Get-Date) - $S.sinCel).TotalSeconds -ge 20 -and [int]$S.adbAuto -lt 3) {
+                    $S.adbAuto = [int]$S.adbAuto + 1; $S.sinCel = Get-Date
+                    Reiniciar-Adb 'no veía el celular'
+                }
+                return
+            }
+            $S.sinCel = $null; $S.adbAuto = 0
             $S.prefijo = @('-s', $r.serial); $S.serial = $r.serial
             Leer-InfoCelular
             if (-not $S.cel.abi) { $S.mensaje = 'Leyendo el celular'; return }
@@ -2512,7 +2585,7 @@ function Paso {
             if (((Get-Date) - $S.cambio).TotalSeconds -gt 25) { throw 'El celular no abrió el canal a tiempo.' }
         }
         'iniciando' {
-            if ($Proc.pc.HasExited) { throw "La conexión del PC no arrancó. $(Ultimas 'pc-errores.log')" }
+            if ($Proc.pc.HasExited) { $u = Ultimas 'pc-errores.log'; if (Revisar-Tun $u) { throw $E.tunMsg }; throw "La conexión del PC no arrancó. $u" }
             $ok = $false
             try { [void](Clash 'GET' '/version'); $ok = $true } catch { }
             if ($ok) { Conectado; return }
@@ -2527,6 +2600,7 @@ function Paso {
 }
 
 function Conectado {
+    Tun-Funciona
     if (-not $S.desde) { $S.desde = Get-Date; $CelApps.base = $null; $CelApps.lista = @(); $CelApps.nombres = $null; $CelApps.t = ''; $CelApps.error = '' }
     $CelApps.serial = [string]$S.serial; $CelApps.activo = $true
     try { Guardar-IdentidadAdb } catch { }
@@ -2553,7 +2627,7 @@ function Escribir-Diagnostico {
         $c = $S.cel
         $d = [ordered]@{
             t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); versionApp = $VersionApp; revision = $RevServidor; carpeta = $Raiz
-            fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere; modo = $Proc.modo; red = $E.red
+            fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere; modo = $Proc.modo; red = $E.red; adaptador = (Aviso-Tun)
             procesos = [ordered]@{ pc = [bool]($Proc.pc -and -not $Proc.pc.HasExited); celular = [bool]($Proc.cel -and -not $Proc.cel.HasExited) }
             celular = [ordered]@{ marca = $c.marca; modelo = $c.modelo; android = $c.android; abi = $c.abi; operador = $c.operador; red = $c.red; senal = $c.senal; anclaje = $c.anclaje; wifi = $c.wifi }
             seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos }
@@ -2593,6 +2667,7 @@ function Error-Fase([string]$msg) {
     Detener-LadoCelular
     Fase 'error' $msg
     $S.reintento = (Get-Date).AddSeconds(6)
+    if ($msg -eq $E.tunMsg -and $E.bloqueoTun -gt $S.reintento) { $S.reintento = $E.bloqueoTun }
 }
 
 # ======================= Servidor HTTP =======================
@@ -2897,7 +2972,7 @@ function Estado {
         sesion = @{ u = $T.sesU; d = $T.sesD }; hoy = (Total-Hoy); conexiones = @($E.snap).Count
         modo = $Proc.modo; red = (Red-Actual); celSesion = @{ u = $T.celU; d = $T.celD }; hoyCel = $Datos.dia.cel
         ajustes = $Ajustes; version = $Version; versionApp = $VersionApp; revision = $RevServidor; ui = $E.marcaUI; motorNuevo = [bool]$E.motorNuevo; actualizacion = @($E.pendientes); actualizacionError = $E.actError; inicio = $E.inicio; confirmando = [bool]$E.confirmacion; reabrir = [bool]$E.reabrir
-        redes = @($Redes.lista); redesError = $Redes.error
+        redes = @($Redes.lista); redesError = $Redes.error; adaptador = (Aviso-Tun)
         alertas = @($E.alertas); limite = $E.limite; bloqueoLimite = @($E.bloqueoLimite.Keys)
         arranque = $E.arranque; modoJuego = [bool]$E.modoJuego; appsHoy = @($Datos.dia.apps.Keys).Count
         listasMalware = [int]($Revision.malIp.Count + $Revision.malDom.Count + $Revision.malRed.Count)
@@ -2969,6 +3044,25 @@ function Atender($ctx) {
         }
         'POST /api/conectar'  { $S.quiere = $true; if ($S.fase -eq 'error') { $S.reintento = Get-Date }; Json $ctx @{ ok = $true } }
         'POST /api/desconectar' { $S.quiere = $false; Json $ctx @{ ok = $true } }
+        'POST /api/reiniciar-conexion' {
+            # Cierra sing-box (PC y celular) y, si TetherLibre ya lo usaba, adb; luego todo arranca de nuevo.
+            # Las órdenes de adb para detener el celular van al hilo de adb, antes de cerrar su servicio.
+            Evento 'info' 'Reinicio de la conexión pedido desde el panel'
+            $antes = @()
+            # El ping del celular se detiene antes (si no, relanzaría adb), y el Ahorro de datos puesto por TetherLibre se quita.
+            $Red2.medirCel = $false
+            if ($E.adbListo -and $S.prefijo.Count) {
+                $antes = @(Ordenes-Celular | ForEach-Object { (@($S.prefijo) + @($_)) -join "`t" })
+                if ($Prio.ahorroPuesto) { $antes = @((@($S.prefijo) + @('shell', 'cmd netpolicy set restrict-background false')) -join "`t") + $antes; $Prio.ahorroPuesto = $false; $Prio.ahorro = 'apagado' }
+                $S.prefijo = @()
+            }
+            Detener-Todo
+            $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $S.sinCel = $null; $S.adbAuto = 0
+            Fase 'detenido' 'Reiniciando la conexión'
+            if (-not $E.adbListo) { Json $ctx @{ ok = $true }; return }
+            try { Reiniciar-Adb 'pedido desde el panel' $ctx $antes }
+            catch { $E.adbReiniciando = $false; Evento 'error' "No se pudo reiniciar adb: $($_.Exception.Message)"; Json $ctx @{ ok = $true } }
+        }
         'POST /api/salir'     { Evento 'info' 'TetherLibre se cerró desde la ventana'; $S.quiere = $false; $E.salir = $true; Json $ctx @{ ok = $true } }
         'POST /api/reiniciar' { $E.relanzar = $true; $E.salir = $true; Guardar-Reinicio; Json $ctx @{ ok = $true } }
         'POST /api/reabrir'   { $E.reabrir = $false; Guardar-Reinicio; Json $ctx @{ ok = $true } }
@@ -3290,10 +3384,10 @@ try {
     Escribir-Diagnostico
     Detener-Todo
     try { $oyente.Stop(); $oyente.Close() } catch { }
+    # El servicio de adb que abrió TetherLibre se cierra también al reiniciar el motor (p. ej. al instalar una
+    # actualización): el motor nuevo abre uno limpio en vez de heredar uno que pudo quedar sin ver el celular.
+    if ($E.adbListo -and -not $E.adbPrevio) { try { [void](Ejecutar $AdbExe @('kill-server') 8000) } catch { } }
     if ($E.relanzar) {
         try { Relanzar-Motor } catch { $E.ultimoError = "No se pudo reiniciar el motor: $($_.Exception.Message)"; Escribir-Diagnostico }
-    } elseif ($E.adbListo -and -not $E.adbPrevio) {
-        # El servicio de adb queda en segundo plano si no se cierra (en un reinicio lo sigue usando el motor nuevo).
-        try { [void](Ejecutar $AdbExe @('kill-server') 8000) } catch { }
     }
 }

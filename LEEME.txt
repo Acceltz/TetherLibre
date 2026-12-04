@@ -331,6 +331,12 @@ SI ALGO FALLA
   Depuración USB siga activa.
 - Se queda esperando permiso: desbloquea el celular y acepta el aviso.
 - "El puerto 47800 lo está usando otro programa": cierra ese programa o reinicia.
+- Si la conexión se queda pegada: Panel > Estado > "Reiniciar conexión" cierra y
+  vuelve a abrir la conexión con el celular, adb y el adaptador del PC. Si adb no ve
+  el celular conectado, TetherLibre lo reinicia solo a los 20 segundos.
+- "Windows no deja crear el adaptador de TetherLibre": el controlador del adaptador
+  anterior quedó en memoria. Reinicia Windows; mientras tanto el PC usa su red normal
+  y TetherLibre lo reintenta cada 3 minutos.
 
 
 LIMITACIONES

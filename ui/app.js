@@ -476,7 +476,7 @@
 
     const pf = $('p-fase'); pf.textContent = nombre; pf.className = 'estado-grande ' + (clase === 'est' ? 'est' : clase);
     $('p-mensaje').textContent = est.fase === 'conectado' && est.desde ? 'Desde las ' + hora(est.desde) + ' · ' + duracion(est.desde)
-      : est.fase === 'detenido' ? (est.modo === 'monitor' ? 'Registrando el tráfico de la red actual.' : (est.ajustes.monitoreo ? 'Iniciando el monitoreo…' : 'El monitoreo de red está apagado.'))
+      : est.fase === 'detenido' ? (est.adaptador ? est.adaptador : est.modo === 'monitor' ? 'Registrando el tráfico de la red actual.' : (est.ajustes.monitoreo ? 'Iniciando el monitoreo…' : 'El monitoreo de red está apagado.'))
       : est.mensaje;
     // Estado: red y salida a internet, TetherLibre, monitoreo, celular, consumo y último aviso.
     const salida = (est.redes || []).find((r) => r.tipo !== 'TetherLibre' && (r.puerta || []).length);
@@ -562,6 +562,12 @@
   $('btn-conectar').addEventListener('click', async () => {
     try { await api(est && est.quiere ? 'desconectar' : 'conectar', {}); await refrescarEstado(); }
     catch (e) { aviso('No se pudo cambiar la conexión: ' + e.message); }
+  });
+  $('p-reiniciar').addEventListener('click', async () => {
+    const b = $('p-reiniciar'); b.disabled = true; b.textContent = 'Reiniciando…';
+    try { await api('reiniciar-conexion', {}, 60000); await refrescarEstado(); }
+    catch (e) { aviso('No se pudo reiniciar la conexión: ' + e.message); }
+    finally { b.disabled = false; b.textContent = 'Reiniciar conexión'; }
   });
 
   // ---------- Gráfica de velocidad ----------
