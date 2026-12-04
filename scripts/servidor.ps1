@@ -29,7 +29,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.04.1'
-$RevServidor = '10r'
+$RevServidor = '10s'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -75,7 +75,7 @@ $Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [date
 $Ses  = @{ usuario = $null; clave = $null; api = $null }
 $T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
 $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
-           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; wintunLimpio = $false; wintun = @(); apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); actError = ''; confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
@@ -1022,12 +1022,53 @@ function Revisar-Tun([string]$errores) {
         $E.tunFallos = [int]$E.tunFallos + 1
         if ($E.tunFallos -lt 3) { return $false }
         $E.bloqueoTun = (Get-Date).AddMinutes(3)
-        $E.tunMsg = 'Windows no logra abrir el adaptador de TetherLibre (3 intentos seguidos). Reinicia Windows. Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos.'
+        $E.tunMsg = "Windows no logra abrir el adaptador de TetherLibre (3 intentos seguidos). $(Texto-Reiniciar) Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos."
         return $true
     }
+    # La primera vez se quitan los adaptadores viejos (los de TetherLibre y los que Windows dejó colgados) y se reintenta
+    # en 15 s; si vuelve a fallar, ya solo queda reiniciar Windows.
+    if (-not $E.wintunLimpio) {
+        $E.wintunLimpio = $true
+        if (Limpiar-Wintun) {
+            $E.bloqueoTun = (Get-Date).AddSeconds(15)
+            $E.tunMsg = 'Windows tenía colgado un adaptador viejo de TetherLibre: se quitó y se vuelve a intentar en unos segundos.'
+            return $true
+        }
+    }
     $E.bloqueoTun = (Get-Date).AddMinutes(3)
-    $E.tunMsg = 'Windows no deja crear el adaptador de TetherLibre: el controlador anterior sigue en memoria. Reinicia Windows. Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos.'
+    $E.tunMsg = "Windows no deja crear el adaptador de TetherLibre: el controlador anterior sigue en memoria. $(Texto-Reiniciar) Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos."
     return $true
+}
+
+function Texto-Reiniciar {
+    # Con el inicio rápido de Windows, «Apagar» guarda el núcleo (y el controlador colgado) para el próximo encendido.
+    $rapido = $false
+    try { $rapido = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -ErrorAction Stop).HiberbootEnabled -eq 1 } catch { }
+    if ($rapido) { return 'Reinicia Windows con «Reiniciar» (Inicio › Inicio/apagado › Reiniciar): «Apagar» no sirve porque el inicio rápido de Windows guarda el controlador colgado para el próximo encendido.' }
+    return 'Reinicia Windows.'
+}
+
+function Limpiar-Wintun {
+    # Adaptadores de Wintun (el controlador del túnel): todos quedan en el diagnóstico. Se quitan los de TetherLibre y los
+    # que ya no están presentes (Windows los dejó colgados; Wintun los vuelve a crear cuando hacen falta). Los activos de
+    # otros programas no se tocan.
+    if (-not (Get-Command Get-PnpDevice -ErrorAction SilentlyContinue)) { return $false }
+    $quitados = 0; $lista = @()
+    $pnputil = "$env:SystemRoot\System32\pnputil.exe"
+    try {
+        foreach ($d in @(Get-PnpDevice -Class Net -ErrorAction SilentlyContinue | Where-Object { [string]$_.InstanceId -like 'SWD\WINTUN\*' -or @($_.HardwareID) -contains 'Wintun' })) {
+            $nom = [string]$d.FriendlyName; $id = [string]$d.InstanceId
+            $quitar = $nom -like '*TetherLibre*' -or [string]$d.Description -like '*TetherLibre*' -or $d.Present -eq $false
+            $r = ''
+            if ($quitar) { $x = Ejecutar $pnputil @('/remove-device', $id) 20000; $r = " | quitar: código $($x.codigo)"; if ($x.codigo -eq 0) { $quitados++ } }
+            $lista += "$nom | $($d.Status) | presente: $($d.Present) | $id$r"
+        }
+    } catch { $lista += "error al revisar: $($_.Exception.Message)" }
+    try { $sd = @(Get-CimInstance Win32_SystemDriver -Filter "Name='wintun'" -ErrorAction Stop); if ($sd.Count) { $lista += "controlador wintun: $($sd[0].State) ($($sd[0].Status))" } } catch { }
+    try { $lista += "wintun.sys $((Get-Item (Join-Path $env:SystemRoot 'System32\drivers\wintun.sys') -ErrorAction Stop).VersionInfo.FileVersion)" } catch { }
+    $E.wintun = $lista
+    Evento 'info' "Adaptadores del túnel revisados: $(@($lista | Where-Object { $_ -like '*presente:*' }).Count); quitados $quitados (de TetherLibre o colgados)"
+    return $quitados -gt 0
 }
 
 function Ultimas-Lanzador { try { return @([IO.File]::ReadAllLines((Join-Path $DirPrograma 'lanzador.log')) | Select-Object -Last 5) } catch { return @() } }
@@ -1035,7 +1076,7 @@ function Ultimas-Lanzador { try { return @([IO.File]::ReadAllLines((Join-Path $D
 function Aviso-Tun { if ($E.bloqueoTun -ne [datetime]::MinValue) { return $E.tunMsg }; return '' }
 
 function Tun-Funciona {
-    $E.tunFallos = 0
+    $E.tunFallos = 0; $E.wintunLimpio = $false
     if ($E.bloqueoTun -eq [datetime]::MinValue) { return }
     $E.bloqueoTun = [datetime]::MinValue; Evento 'info' 'El adaptador de TetherLibre volvió a funcionar'
 }
@@ -1151,7 +1192,8 @@ function Dueno-Puerto([string]$red, [string]$puerto) {
 
 function Medir {
     # Sin sing-box, o mientras arranca, Windows tarda hasta 2 s en rechazar la conexión: se reintenta cada 3 s, no en cada vuelta.
-    if (-not $Proc.pc -or $Proc.pc.HasExited -or (-not $E.apiLista -and (Get-Date) -lt $E.apiProx)) { return }
+    if (-not $Proc.pc -or $Proc.pc.HasExited) { $E.serie.Clear(); $E.serieApps.Clear(); $E.apiLista = $false; return }
+    if (-not $E.apiLista -and (Get-Date) -lt $E.apiProx) { return }
     try { $snap = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { $E.apiLista = $false; $E.apiProx = (Get-Date).AddSeconds(3); return }
     $E.apiLista = $true
     Asegurar-Dia
@@ -2834,7 +2876,7 @@ function Escribir-Diagnostico {
         $c = $S.cel
         $d = [ordered]@{
             t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); versionApp = $VersionApp; revision = $RevServidor; carpeta = $Raiz
-            fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere; modo = $Proc.modo; red = $E.red; adaptador = (Aviso-Tun); lanzador = (Ultimas-Lanzador)
+            fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere; modo = $Proc.modo; red = $E.red; adaptador = (Aviso-Tun); wintun = @($E.wintun); lanzador = (Ultimas-Lanzador)
             procesos = [ordered]@{ pc = [bool]($Proc.pc -and -not $Proc.pc.HasExited); celular = [bool]($Proc.cel -and -not $Proc.cel.HasExited) }
             celular = [ordered]@{ marca = $c.marca; modelo = $c.modelo; android = $c.android; abi = $c.abi; operador = $c.operador; red = $c.red; senal = $c.senal; anclaje = $c.anclaje; wifi = $c.wifi }
             seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos }
@@ -3368,7 +3410,7 @@ function Atender($ctx) {
                 $S.prefijo = @()
             }
             Detener-Todo
-            $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $E.tunFallos = 0; $S.sinCel = $null; $S.adbAuto = 0
+            $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $E.tunFallos = 0; $E.wintunLimpio = $false; $S.sinCel = $null; $S.adbAuto = 0
             Fase 'detenido' 'Reiniciando la conexión'
             if (-not $E.adbListo) { Json $ctx @{ ok = $true }; return }
             try { Reiniciar-Adb 'pedido desde el panel' $ctx $antes }

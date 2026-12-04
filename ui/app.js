@@ -618,6 +618,10 @@
     };
     linea(d, css.getPropertyValue('--acento').trim(), true);
     linea(u, css.getPropertyValue('--estructura').trim(), false);
+    if (!d.length && !u.length) {
+      g.fillStyle = css.getPropertyValue('--tx3').trim(); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '13px ' + css.getPropertyValue('--sans');
+      g.fillText(est && est.adaptador ? 'Sin medición: Windows no deja abrir el adaptador de TetherLibre (mira el aviso de arriba)' : 'Sin medición en este momento', (x0 + w) / 2, (abajo + 10) / 2);
+    }
   }
 
   // ---------- Periodos e historial: cada sección puede mirar hoy, ayer, 7 o 30 días, todo o un día guardado ----------
