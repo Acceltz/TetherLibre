@@ -618,6 +618,10 @@
     };
     linea(d, css.getPropertyValue('--acento').trim(), true);
     linea(u, css.getPropertyValue('--estructura').trim(), false);
+    if ((d.length || u.length) && est && est.medicion === 'contadores') {
+      g.fillStyle = css.getPropertyValue('--tx3').trim(); g.textAlign = 'center'; g.textBaseline = 'top'; g.font = '12px ' + css.getPropertyValue('--sans');
+      g.fillText('Total de la red con los contadores de Windows (sin detalle por aplicación mientras el túnel no abre)', (x0 + w) / 2, 4);
+    }
     if (!d.length && !u.length) {
       g.fillStyle = css.getPropertyValue('--tx3').trim(); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '13px ' + css.getPropertyValue('--sans');
       g.fillText(est && est.adaptador ? 'Sin medición: Windows no deja abrir el adaptador de TetherLibre (mira el aviso de arriba)' : 'Sin medición en este momento', (x0 + w) / 2, (abajo + 10) / 2);

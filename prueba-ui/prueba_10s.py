@@ -22,7 +22,7 @@ def caso(est, espera):
         pg.route('http://127.0.0.1:47800/**', man)
         pg.goto('http://127.0.0.1:47800/#t='+'A'*43); pg.wait_for_timeout(2500)
         txt=pg.evaluate('window.__txt'); b.close()
-    return [t for t in txt if 'medición' in t], err
+    return [t for t in txt if 'medición' in t or 'contadores' in t], err
 e1=dict(estado); e1.update({'serieD':[],'serieU':[],'fase':'detenido','modo':None,'adaptador':'Windows no deja crear el adaptador de TetherLibre: … Reinicia Windows'})
 t1,er1=caso(e1, 0)
 print('sin datos y con el aviso del adaptador, la gráfica lo dice:', ok(any('Windows no deja abrir el adaptador' in t for t in t1)), t1[:1])
@@ -31,4 +31,7 @@ t2,er2=caso(e2, 0)
 print('sin datos y sin aviso: «Sin medición en este momento»:', ok(any(t=='Sin medición en este momento' for t in t2)), t2[:1])
 t3,er3=caso(dict(estado), 0)
 print('con datos no sale el texto:', ok(not t3), t3[:1])
-print('errores de página:', (er1+er2+er3) or 'ninguno')
+e4=dict(estado); e4.update({'medicion':'contadores','modo':None,'fase':'detenido','adaptador':'Windows no deja…'})
+t4,er4=caso(e4, 0)
+print('midiendo sin túnel, la gráfica dice que es el total de la red:', ok(any('contadores de Windows' in t for t in t4) and not any('Sin medición' in t for t in t4)), t4[:1])
+print('errores de página:', (er1+er2+er3+er4) or 'ninguno')

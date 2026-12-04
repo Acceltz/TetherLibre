@@ -1,4 +1,4 @@
-# 10s: error 654 del adaptador (limpieza de Wintun, reintento corto, aviso de «Reiniciar») y gráfica sin datos viejos.
+﻿# 10s: error 654 del adaptador (limpieza de Wintun, reintento corto, aviso de «Reiniciar») y gráfica sin datos viejos.
 $env:ProgramData = "/home/claude/prueba/pd10s"
 $ErrorActionPreference = 'Stop'
 $src = Get-Content /home/claude/kit/TetherLibre/scripts/servidor.ps1 -Raw
@@ -52,13 +52,39 @@ Ver 'sin Get-PnpDevice (no es Windows) no falla' ($r -and ($E.bloqueoTun - (Get-
 $E.tunFallos = 2; $r = Revisar-Tun 'WARN x | inbound/tun[tun-entrada]: open interface take too much time to finish!'
 Ver 'tres arranques lentos también piden reiniciar' ($r -and $E.tunMsg -like '*3 intentos seguidos*Reinicia Windows*') $E.tunMsg
 
-"--- B. Sin sing-box la gráfica no se queda con datos viejos"
-1..30 | ForEach-Object { [void]$E.serie.Add(@{ u = 5; d = 9 }); [void]$E.serieApps.Add(@{ t = '10:00:00'; dt = 1; a = @{} }) }
-$Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 1 }; $E.apiLista = $false; $E.apiProx = (Get-Date).AddSeconds(5)
-Medir
-Ver 'mientras sing-box arranca se conserva la serie' ($E.serie.Count -eq 30 -and $E.serieApps.Count -eq 30) ''
+"--- B. Sin túnel: la gráfica sigue con los contadores de Windows"
+function Nic($nom, $tipo, $estado, $gw, $tx, $rx) {
+    $o = [pscustomobject]@{ Name = $nom; NetworkInterfaceType = $tipo; OperationalStatus = $estado; gw = $gw; tx = $tx; rx = $rx }
+    $o | Add-Member ScriptMethod GetIPProperties { [pscustomobject]@{ GatewayAddresses = @($(if ($this.gw) { [pscustomobject]@{ Address = [Net.IPAddress]::Parse($this.gw) } })) } }
+    $o | Add-Member ScriptMethod GetIPStatistics { [pscustomobject]@{ BytesSent = $this.tx; BytesReceived = $this.rx } }
+    $o }
+$script:nics = @((Nic 'Wi-Fi' 'Wireless80211' 'Up' '192.168.1.1' 1000 5000), (Nic 'Loopback' 'Loopback' 'Up' $null 9e9 9e9),
+    (Nic 'vEthernet' 'Ethernet' 'Up' $null 7e8 7e8), (Nic 'TetherLibre' 'Unknown' 'Up' '172.19.0.2' 5e8 5e8), (Nic 'Ethernet' 'Ethernet' 'Down' '10.0.0.1' 3e8 3e8))
+function Interfaces-Red { $script:nics }
+$Ajustes = Ajustes-Fabrica; $Ajustes.monitoreo = $true; $E.medicion = 'tunel'; 1..30 | ForEach-Object { [void]$E.serie.Add(@{ u = 5; d = 9 }); [void]$E.serieApps.Add(@{ t = '10:00:00'; dt = 1; a = @{} }) }
 $Proc.pc = [pscustomobject]@{ HasExited = $true; Id = 1 }; $E.apiLista = $true; Medir
-Ver 'si sing-box se cerró, las series se vacían' ($E.serie.Count -eq 0 -and $E.serieApps.Count -eq 0 -and -not $E.apiLista) ''
+Ver 'Medir sin sing-box no toca nada (lo hace la medición sin túnel)' ($E.serie.Count -eq 30 -and -not $E.apiLista) ''
+Medir-SinTunel
+Ver 'al pasar a los contadores se vacían las gráficas del túnel' ($E.serie.Count -eq 0 -and $E.serieApps.Count -eq 0 -and $E.medicion -eq 'contadores') ''
+Asegurar-Dia; $antes = [double]$Datos.dia.apps['Sin detalle (sin túnel)'].d; $sesD = $T.sesD
+$script:nics[0].tx = 3000; $script:nics[0].rx = 25000; $script:nics[1].rx = 9.9e9; $script:nics[2].rx = 9e8; $script:nics[3].rx = 9e8
+$T.contT = (Get-Date).AddSeconds(-2); Medir-SinTunel
+$p = $E.serie[$E.serie.Count - 1]
+Ver 'mide solo la red con puerta de enlace (ni loopback, ni virtuales sin salida, ni TetherLibre, ni apagadas)' ($E.serie.Count -eq 1 -and [math]::Abs($p.d - 10000) -le 150 -and [math]::Abs($p.u - 1000) -le 20) "$($p.d) $($p.u)"
+Ver 'los totales del día y de la sesión siguen' ([double]$Datos.dia.apps['Sin detalle (sin túnel)'].d - $antes -eq 20000 -and $T.sesD - $sesD -eq 20000) "$([double]$Datos.dia.apps['Sin detalle (sin túnel)'].d - $antes)"
+Medir-SinTunel
+Ver 'no mide más de una vez por segundo' ($E.serie.Count -eq 1) "$($E.serie.Count)"
+$script:nics[0].rx = 100; $T.contT = (Get-Date).AddSeconds(-2); Medir-SinTunel
+Ver 'si el contador se reinicia no suma basura' ($E.serie.Count -eq 1) "$($E.serie.Count)"
+$Ajustes.monitoreo = $false; $script:nics[0].rx = 50000; $T.contT = (Get-Date).AddSeconds(-2); Medir-SinTunel
+Ver 'con el monitoreo apagado no mide' ($E.serie.Count -eq 1) ''
+$Ajustes.monitoreo = $true
+$Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 1 }; $E.apiLista = $true; function Clash($m, $r) { '{"connections":[],"uploadTotal":0,"downloadTotal":0}' }
+try { Medir } catch { }
+Ver 'cuando el túnel vuelve a medir, la gráfica empieza de nuevo con sus datos' ($E.medicion -eq 'tunel' -and $E.serie.Count -le 1) "$($E.medicion) $($E.serie.Count)"
+$src2 = Get-Content /home/claude/kit/TetherLibre/scripts/servidor.ps1 -Raw
+Ver 'el bucle mide sin túnel cuando sing-box no corre' ($src2 -match "if \(\`$Proc\.pc -and -not \`$Proc\.pc\.HasExited\) \{ if \(\`$S\.fase -ne 'iniciando'\) \{ Medir \} \} else \{ Medir-SinTunel \}") ''
+Ver 'el estado dice cómo se mide' ($src2 -match 'medicion = \$E\.medicion') ''
 $src2 = Get-Content /home/claude/kit/TetherLibre/scripts/servidor.ps1 -Raw
 Ver 'el diagnóstico lleva la lista de adaptadores' ($src2 -match 'adaptador = \(Aviso-Tun\); wintun = @\(\$E\.wintun\)') ''
 "FALLAS: $script:fallas"

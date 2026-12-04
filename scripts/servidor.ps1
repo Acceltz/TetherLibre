@@ -75,7 +75,7 @@ $Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [date
 $Ses  = @{ usuario = $null; clave = $null; api = $null }
 $T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
 $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
-           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; wintunLimpio = $false; wintun = @(); apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; wintunLimpio = $false; wintun = @(); medicion = ''; apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); actError = ''; confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
@@ -1192,10 +1192,12 @@ function Dueno-Puerto([string]$red, [string]$puerto) {
 
 function Medir {
     # Sin sing-box, o mientras arranca, Windows tarda hasta 2 s en rechazar la conexión: se reintenta cada 3 s, no en cada vuelta.
-    if (-not $Proc.pc -or $Proc.pc.HasExited) { $E.serie.Clear(); $E.serieApps.Clear(); $E.apiLista = $false; return }
+    if (-not $Proc.pc -or $Proc.pc.HasExited) { $E.apiLista = $false; return }
     if (-not $E.apiLista -and (Get-Date) -lt $E.apiProx) { return }
     try { $snap = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { $E.apiLista = $false; $E.apiProx = (Get-Date).AddSeconds(3); return }
     $E.apiLista = $true
+    # Lo medido con los contadores de Windows no se mezcla con lo del túnel en la misma gráfica.
+    if ($E.medicion -ne 'tunel') { $E.serie.Clear(); $E.serieApps.Clear(); $E.medicion = 'tunel' }
     Asegurar-Dia
     $ahora = Get-Date
     $nuevo = @{}; $su = 0.0; $sd = 0.0; $porApp = @{}; $protoNuevo = @{}; $appNuevo = @{}; $porSal = @{}; $saltoU = 0.0; $saltoD = 0.0
@@ -1960,6 +1962,34 @@ function Lista-Historial {
     }
     return [ordered]@{ dias = $l.ToArray(); cargando = $falta.Count; brechas = (Lista-Brechas) }
 }
+
+function Medir-SinTunel {
+    # Sin sing-box (p. ej. Windows no deja abrir el adaptador): el total de la red con los contadores de Windows de las
+    # interfaces con puerta de enlace (la red que da internet), una vez por segundo. Sin detalle por aplicación: se anota
+    # como «Sin detalle (sin túnel)» para que los totales de la sesión y del día sigan.
+    if ($E.medicion -ne 'contadores') { $E.serie.Clear(); $E.serieApps.Clear(); $E.medicion = 'contadores'; $T.contU = $null; $T.contT = $null }
+    if (-not $Ajustes.monitoreo) { $T.contU = $null; return }
+    $ahora = Get-Date
+    if ($T.contT -and ($ahora - $T.contT).TotalMilliseconds -lt 900) { return }
+    $u = 0.0; $d = 0.0
+    foreach ($n in @(Interfaces-Red)) {
+        try {
+            if ([string]$n.OperationalStatus -ne 'Up' -or @('Loopback', 'Tunnel') -contains [string]$n.NetworkInterfaceType -or $n.Name -like 'TetherLibre*') { continue }
+            $ip = $n.GetIPProperties(); if (-not @($ip.GatewayAddresses | Where-Object { $_.Address -and -not $_.Address.Equals([Net.IPAddress]::Any) -and -not $_.Address.Equals([Net.IPAddress]::IPv6Any) }).Count) { continue }
+            $s = $n.GetIPStatistics(); $u += [double]$s.BytesSent; $d += [double]$s.BytesReceived
+        } catch { }
+    }
+    if ($null -ne $T.contU -and $u -ge $T.contU -and $d -ge $T.contD) {
+        $du = $u - $T.contU; $dd = $d - $T.contD; $dt = [math]::Max(0.2, ($ahora - $T.contT).TotalSeconds)
+        [void]$E.serie.Add(@{ u = [math]::Round($du / $dt); d = [math]::Round($dd / $dt) }); while ($E.serie.Count -gt 180) { $E.serie.RemoveAt(0) }
+        if ($du -gt 0 -or $dd -gt 0) {
+            Asegurar-Dia; $T.sesU += $du; $T.sesD += $dd
+            [void](Sumar $Datos.sesion 'Sin detalle (sin túnel)' $du $dd); [void](Sumar $Datos.dia.apps 'Sin detalle (sin túnel)' $du $dd)
+        }
+    }
+    $T.contU = $u; $T.contD = $d; $T.contT = $ahora
+}
+function Interfaces-Red { return [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() }
 
 function Total-Hoy {
     Asegurar-Dia
@@ -3321,7 +3351,7 @@ function Estado {
         fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere
         desde = if ($S.desde) { $S.desde.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
         celular = $S.cel; velocidad = $ult
-        serieU = @($sub | ForEach-Object { $_.u }); serieD = @($sub | ForEach-Object { $_.d })
+        serieU = @($sub | ForEach-Object { $_.u }); serieD = @($sub | ForEach-Object { $_.d }); medicion = $E.medicion
         sesion = @{ u = $T.sesU; d = $T.sesD }; hoy = (Total-Hoy); conexiones = @($E.snap).Count
         modo = $Proc.modo; red = (Red-Actual); celSesion = @{ u = $T.celU; d = $T.celD }; hoyCel = $Datos.dia.cel
         ajustes = $Ajustes; version = $Version; versionApp = $VersionApp; revision = $RevServidor; ui = $E.marcaUI; motorNuevo = [bool]$E.motorNuevo; actualizacion = @($E.pendientes); actualizacionError = $E.actError; inicio = $E.inicio; confirmando = [bool]$E.confirmacion; reabrir = [bool]$E.reabrir
@@ -3717,7 +3747,9 @@ try {
             try { Paso } catch { $E.ultimoError = "$($_.Exception.Message) | $($_.ScriptStackTrace)"; Error-Fase $_.Exception.Message }
             Cronometrar 'Paso' $reloj
             Atender-Cola; $reloj.Restart()
-            try { if ($Proc.pc -and -not $Proc.pc.HasExited -and $S.fase -ne 'iniciando') { Medir } } catch { }
+            try { if ($Proc.pc -and -not $Proc.pc.HasExited) { if ($S.fase -ne 'iniciando') { Medir } } else { Medir-SinTunel } } catch { }
+            # Mientras sing-box reintenta abrir el adaptador (sin API), la medición sin túnel sigue para no dejar huecos.
+            try { if ($E.medicion -eq 'contadores' -and -not $E.apiLista -and $Proc.pc -and -not $Proc.pc.HasExited) { Medir-SinTunel } } catch { }
             Cronometrar 'Medir' $reloj
             try { Revisar-Limites } catch { }
             Cronometrar 'Revisar-Limites' $reloj
