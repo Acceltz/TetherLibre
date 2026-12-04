@@ -126,6 +126,11 @@ Section "Uninstall"
   Pop $0
   ; Si se configuró para abrir con Windows, se quita.
   nsExec::Exec 'schtasks /Delete /TN "TetherLibre" /F'
+  nsExec::Exec 'schtasks /Delete /TN "TetherLibre Motor" /F'
+  Delete "$APPDATA\TetherLibre\lanzador.ps1"
+  ; El anclaje USB que TetherLibre desactivó en Windows vuelve a quedar activo.
+  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath (Join-Path $$env:ProgramData 'TetherLibre\datos\anclaje-desactivado.txt') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $$_ } | ForEach-Object { $$p = $$_ -split [char]9; $$a = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $$_.Name -eq $$p[0] }); if ($$a.Count) { $$a | Enable-NetAdapter -Confirm:$$false -ErrorAction SilentlyContinue } elseif ($$p.Count -gt 1 -and $$p[1]) { $$pu = Join-Path $$env:windir 'Sysnative\pnputil.exe'; if (-not (Test-Path $$pu)) { $$pu = 'pnputil.exe' }; & $$pu /enable-device $$p[1] | Out-Null } }"`
+  Pop $0
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TetherLibre"
   Delete "$DESKTOP\TetherLibre.lnk"
   RMDir /r "$SMPROGRAMS\TetherLibre"

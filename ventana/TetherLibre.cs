@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyTitle("TetherLibre")]
 [assembly: System.Reflection.AssemblyProduct("TetherLibre")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2026.12.2.2")]
+[assembly: System.Reflection.AssemblyFileVersion("2026.12.4.1")]
 
 namespace TetherLibre
 {
@@ -38,7 +38,7 @@ namespace TetherLibre
 
     static class Programa
     {
-        public const string Version = "2026.12.02.2";
+        public const string Version = "2026.12.04.1";
         // Con --bandeja (inicio con Windows) la ventana arranca oculta junto al reloj.
         public static bool EnBandeja, Reabriendo;
 
@@ -150,7 +150,8 @@ namespace TetherLibre
             MinimumSize = new Size(Math.Min(1000, area.Width - 40), Math.Min(600, area.Height - 40));
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
-            if (Programa.EnBandeja) { Opacity = 0; ShowInTaskbar = false; }
+            // Oculta junto al reloj: sin tocar ShowInTaskbar, que rehace la ventana y cancela la carga del panel (E_ABORT).
+            if (Programa.EnBandeja) Opacity = 0;
 
             web.Dock = DockStyle.Fill;
             web.DefaultBackgroundColor = Color.FromArgb(22, 24, 28);
@@ -211,7 +212,7 @@ namespace TetherLibre
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            if (Programa.EnBandeja && !bandejaHecha) { bandejaHecha = true; Hide(); Opacity = 1; ShowInTaskbar = true; }
+            if (Programa.EnBandeja && !bandejaHecha) { bandejaHecha = true; Hide(); Opacity = 1; }
         }
 
         void Mostrar()
@@ -322,6 +323,29 @@ namespace TetherLibre
             File.WriteAllText(ArchSesion, "{\"token\":\"" + ses.Token + "\",\"verificador\":\"" + ses.Verificador + "\"}", new UTF8Encoding(false));
             string servidor = Path.Combine(DirApp, "scripts", "servidor.ps1");
             if (!File.Exists(servidor)) return "Falta el archivo scripts\\servidor.ps1 junto a TetherLibre.exe.";
+            // Primero por la tarea «TetherLibre Motor» que deja el motor: así Windows no pide permiso cada vez.
+            if (LanzarPorTarea())
+            {
+                bool otraCopia = false;
+                for (int i = 0; i < 80; i++)
+                {
+                    Thread.Sleep(500);
+                    string c = Comprobar(ses);
+                    if (c == "ok") return null;
+                    if (c == "viejo")
+                    {
+                        // La tarea abrió el motor de otra copia de TetherLibre: se cierra y se abre el de esta carpeta.
+                        Programa.Anotar("La tarea abrió el motor de otra copia de TetherLibre; se cierra");
+                        try { Pedir("POST", "/api/salir", 3000); } catch { }
+                        for (int k = 0; k < 40 && AlguienEscucha(); k++) Thread.Sleep(250);
+                        otraCopia = true; break;
+                    }
+                    // Si el motor anterior aún se cerraba, la tarea ignoró el arranque: se vuelve a pedir.
+                    if (i % 6 == 5 && c == "nadie") LanzarPorTarea();
+                }
+                if (!otraCopia) Programa.Anotar("La tarea del motor no respondió; se abre pidiendo permiso");
+                if (AlguienEscucha()) return "El servidor de TetherLibre no respondió. Vuelve a intentarlo; si sigue igual, reinicia el equipo.";
+            }
             var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
                 "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + servidor + "\" -Token " + ses.Token + " -Verificador " + ses.Verificador);
             psi.UseShellExecute = true;
@@ -339,6 +363,17 @@ namespace TetherLibre
                 if (Comprobar(ses) == "ok") return null;
             }
             return "El servidor de TetherLibre no respondió. Vuelve a intentarlo; si sigue igual, reinicia el equipo.";
+        }
+
+        static bool LanzarPorTarea()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Run /TN \"TetherLibre Motor\"");
+                psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                using (var p = Process.Start(psi)) return p.WaitForExit(10000) && p.ExitCode == 0;
+            }
+            catch { return false; }
         }
 
         void Latido(object s, EventArgs e)

@@ -1,12 +1,16 @@
 ﻿# TetherLibre · servidor local. Corre como administrador; solo escucha en 127.0.0.1.
 param(
-    [Parameter(Mandatory = $true)][string]$Token,
-    [Parameter(Mandatory = $true)][string]$Verificador
+    [string]$Token = '',
+    [string]$Verificador = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+# Abierto por la tarea «TetherLibre Motor» (sin argumentos): la sesión la deja la ventana en sesion.json.
+if (-not $Token) {
+    try { $j = [IO.File]::ReadAllText((Join-Path $env:LOCALAPPDATA 'TetherLibre\sesion.json')) | ConvertFrom-Json; $Token = [string]$j.token; $Verificador = [string]$j.verificador } catch { }
+}
 if ($Token -notmatch '^[A-Za-z0-9_-]{43,64}$' -or $Verificador -notmatch '^[A-Za-z0-9_-]{43,64}$') { exit 2 }
 $esAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -19,12 +23,13 @@ $DirBin     = Join-Path $Raiz 'bin'
 $DirUI      = Join-Path $Raiz 'ui'
 $DirPrograma = Join-Path $env:ProgramData 'TetherLibre'
 $DirDatos   = Join-Path $DirPrograma 'datos'
+$ArchAnclajeOff = Join-Path $DirDatos 'anclaje-desactivado.txt'
 $DirConsumo = Join-Path $DirDatos 'consumo'
 $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
-$VersionApp = '2026.12.02.2'
-$RevServidor = '10p'
+$VersionApp = '2026.12.04.1'
+$RevServidor = '10q'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -70,7 +75,7 @@ $Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [date
 $Ses  = @{ usuario = $null; clave = $null; api = $null }
 $T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
 $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
-           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; adbReiniciando = $false; bloqueoTun = [datetime]::MinValue; tunMsg = ''
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); actError = ''; confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
@@ -371,6 +376,8 @@ function Se-Puede-Escribir([string]$dir) {
 function Proteger-Carpetas {
     # Datos, claves y registros: en ProgramData, solo para administradores (aunque alguien haya creado la carpeta antes).
     foreach ($d in @($DirPrograma, $DirDatos, $DirConsumo, $DirLog)) { [void][IO.Directory]::CreateDirectory($d) }
+    # Una carpeta de datos que es un enlace (alguien la creó antes) no se protege: los permisos irían a otro lado.
+    if ((Get-Item -LiteralPath $DirPrograma -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { Evento 'seguridad' "$DirPrograma es un enlace: no se protege y TetherLibre pedirá permiso de Windows al abrir."; return }
     $datosOk = $false
     try { Aplicar-Permisos $DirPrograma $false; $datosOk = (Se-Puede-Escribir $DirDatos) -and (Se-Puede-Escribir $DirConsumo) -and (Se-Puede-Escribir $DirLog) } catch { }
     if (-not $datosOk) {
@@ -411,17 +418,19 @@ function Proteger-Carpetas {
 
 function Revisar-Carpeta {
     $permitidos = @('S-1-5-32-544', 'S-1-5-18')
-    $escritura = [Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership, DeleteSubdirectoriesAndFiles'
+    $escritura = [int][Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership, DeleteSubdirectoriesAndFiles' -bor 0x10000000 -bor 0x40000000
     foreach ($ruta in @($Raiz, (Join-Path $Raiz 'scripts'), $DirUI, $DirBin, $DirPrograma, $DirDatos)) {
         if (-not (Test-Path $ruta)) { continue }
+        # Una carpeta que es un enlace (junction) sigue siendo de quien la creó, aunque el destino esté protegido.
+        if ((Get-Item -LiteralPath $ruta -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
         $acl = Get-Acl $ruta
-        $duenio = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
+        $duenio = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
         if ($permitidos -notcontains $duenio) { return $false }
         foreach ($r in $acl.Access) {
             if ($r.AccessControlType -ne 'Allow') { continue }
             $sid = try { $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { '' }
             if ($permitidos -contains $sid) { continue }
-            if (($r.FileSystemRights -band $escritura) -ne 0) { return $false }
+            if (([int]$r.FileSystemRights -band $escritura) -ne 0) { return $false }
         }
     }
     return $true
@@ -494,10 +503,11 @@ function Iniciar-ServidorAdb {
 }
 
 function Abrir-ServidorAdb([string]$adb) {
-    # Se arranca sin redirigir la salida: con salida redirigida, adb puede dejar colgado al que lo llama.
-    $o = @{ FilePath = $adb; ArgumentList = 'start-server'; PassThru = $true }
-    if ($PSVersionTable.PSEdition -eq 'Desktop') { $o.WindowStyle = 'Hidden' }
-    $p = Start-Process @o
+    # Se arranca sin redirigir la salida (con salida redirigida, adb puede dejar colgado al que lo llama) y sin pasar por
+    # el shell de Windows, que pregunta «¿Desea ejecutar este archivo?» a los programas descargados.
+    $psi = New-Object Diagnostics.ProcessStartInfo $adb, 'start-server'
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($psi)
     [void]$p.WaitForExit(15000)
 }
 
@@ -611,7 +621,7 @@ function Captura-Celular {
     # número de la SIM), para revisar si el celular está compartiendo datos o consumiendo por su cuenta.
     try {
         [void][IO.Directory]::CreateDirectory($DirDiag)
-        $cmd = "echo @@FECHA; date; echo @@ANCLAJE; dumpsys tethering 2>&1 | head -n 250; echo @@DUN; settings get global tether_dun_required; echo @@IP; ip -o addr show; echo @@SENAL; dumpsys telephony.registry 2>/dev/null | grep -E 'mSignalStrength|mDataConnectionState|mServiceState' | head -n 6; echo @@USB; svc usb getFunctions 2>&1; getprop sys.usb.config; getprop persist.sys.usb.config; echo @@NETSTATS; dumpsys netstats 2>&1 | sed -E 's/(subscriberId=)[0-9]+/\1oculto/g; s/(imsi=)[0-9]+/\1oculto/g' | head -c 400000"
+        $cmd = "echo @@FECHA; date; echo @@ANCLAJE; dumpsys tethering 2>&1 | head -n 40; echo @@ANCLAJE-REGISTRO; dumpsys tethering 2>&1 | grep -v -E 'conntrack|onAlertReached|EVENT_UPSTREAM_CALLBACK|EVENT_IFACE_UPDATE|IPv6TetheringCoordinator|OBSERVED LinkProperties' | tail -n 200; echo @@DUN; settings get global tether_dun_required; echo @@IP; ip -o addr show; echo @@SENAL; dumpsys telephony.registry 2>/dev/null | grep -E 'mSignalStrength|mDataConnectionState|mServiceState' | head -n 6; echo @@USB; svc usb getFunctions 2>&1; getprop sys.usb.config; getprop persist.sys.usb.config; echo @@NETSTATS; dumpsys netstats 2>&1 | sed -E 's/(subscriberId=)[0-9]+/\1oculto/g; s/(imsi=)[0-9]+/\1oculto/g' | head -c 400000"
         $null = Start-Process -FilePath $AdbExe -ArgumentList "$($S.prefijo -join ' ') shell `"$cmd`"" -NoNewWindow -PassThru `
             -RedirectStandardOutput (Join-Path $DirDiag 'celular-diagnostico.txt') -RedirectStandardError (Join-Path $DirLog 'celular-diagnostico-errores.log')
     } catch { }
@@ -940,6 +950,8 @@ function Revisar-Tun([string]$errores) {
     $E.tunMsg = 'Windows no deja crear el adaptador de TetherLibre: el controlador anterior sigue en memoria. Reinicia Windows. Mientras tanto el PC usa su red normal sin TetherLibre; se reintenta cada 3 minutos.'
     return $true
 }
+
+function Ultimas-Lanzador { try { return @([IO.File]::ReadAllLines((Join-Path $DirPrograma 'lanzador.log')) | Select-Object -Last 5) } catch { return @() } }
 
 function Aviso-Tun { if ($E.bloqueoTun -ne [datetime]::MinValue) { return $E.tunMsg }; return '' }
 
@@ -2111,7 +2123,7 @@ $LectorRedes = {
                 $tipo = switch -regex ("$($ni.NetworkInterfaceType)|$desc|$nombre") {
                     'TetherLibre|Wintun' { 'TetherLibre'; break }
                     '^Wireless' { 'Wi-Fi'; break }
-                    'Remote NDIS|RNDIS' { 'USB'; break }
+                    'Remote NDIS|RNDIS|UsbNcm|NDIS remoto' { 'USB'; break }
                     'Hyper-V|VMware|VirtualBox|vEthernet|Virtual|TAP-|WireGuard|VPN|Tailscale|ZeroTier' { 'Virtual'; break }
                     '^Ethernet' { 'Ethernet'; break }
                     default { 'Otra' }
@@ -2496,7 +2508,78 @@ function Monitor {
     Evento 'info' "Monitoreo de red activo ($(Red-Actual))"
 }
 
+function Desactivar-Adaptadores($sal, [string[]]$nombres, [bool]$activar, [string]$archivo) {
+    # Los que desactiva TetherLibre quedan anotados en $archivo (nombre y PnPDeviceID): al apagar el ajuste o al desinstalar
+    # se reactivan solo esos; si Windows no los tiene ahora (celular desconectado), por su identificador con pnputil.
+    $anotados = @(if (Test-Path -LiteralPath $archivo) { [IO.File]::ReadAllLines($archivo) | Where-Object { $_ } })
+    $hechos = @(); $nuevos = @(); $errores = @()
+    if ($activar) { $nombres = @($anotados | ForEach-Object { ($_ -split "`t")[0] }) }
+    $todos = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue)
+    foreach ($n in $nombres) {
+        try {
+            $a = @($todos | Where-Object { $_.Name -eq $n })
+            if ($activar) {
+                if ($a.Count) { $a | Enable-NetAdapter -Confirm:$false -ErrorAction Stop }
+                else {
+                    $id = @(@($anotados | Where-Object { ($_ -split "`t")[0] -eq $n })[0] -split "`t")[1]
+                    if (-not $id) { throw 'Windows no lo tiene ahora (¿celular desconectado?)' }
+                    $o = & pnputil.exe /enable-device $id 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "pnputil: $($o -join ' ')" }
+                }
+            } else {
+                if (-not $a.Count) { throw 'Windows no lo tiene ahora (¿celular desconectado?)' }
+                $a | Disable-NetAdapter -Confirm:$false -ErrorAction Stop
+                $nuevos += "$n`t$($a[0].PnPDeviceID)"
+            }
+            $hechos += $n
+        } catch { $errores += "${n}: $($_.Exception.Message)" }
+    }
+    $quedan = @($anotados | Where-Object { $hechos -notcontains ($_ -split "`t")[0] })
+    if (-not $activar) { $quedan += $nuevos }
+    try { [IO.File]::WriteAllLines($archivo, [string[]]$quedan) } catch { $errores += $_.Exception.Message }
+    $sal.res = $hechos -join ', '; if ($errores.Count) { $sal.error = $errores -join '; ' }
+}
+
+function Bloquear-AnclajeWindows {
+    # El operador cuenta como datos para compartir todo lo que pase por el anclaje USB del celular. Con «Apagar el anclaje
+    # USB» activo, apenas Windows muestra ese adaptador (Remote NDIS / NCM) se desactiva: así no pasa nada por él, aunque
+    # el celular lo haya encendido solo y esté o no conectado a TetherLibre.
+    if (-not $Ajustes.apagarAnclaje -or $E.usbBloqueando -or (Get-Date) -lt $E.usbEspera) { return }
+    # El de Android se ve en Windows como «Remote NDIS based Internet Sharing Device»; otro RNDIS o NCM (un módem, un dock
+    # USB-C) solo si TetherLibre tiene el celular a la vista por adb.
+    $usb = [string[]]@($Redes.lista | Where-Object { $_.tipo -eq 'USB' -and ([string]$_.descripcion -match 'Internet Sharing|uso compartido de Internet' -or $S.serial) } | ForEach-Object { [string]$_.nombre })
+    if (-not $usb.Count) { return }
+    # Nunca la única red con internet del PC (por ejemplo un módem USB): se avisa una vez y se deja.
+    # Cuenta como otra red el túnel de TetherLibre solo si sale por el celular (en monitoreo va montado sobre la misma red).
+    if (-not @($Redes.lista | Where-Object { $_.conectividad -eq 'Internet' -and (($_.tipo -in @('Wi-Fi', 'Ethernet') -and @($_.puerta).Count) -or ($_.tipo -eq 'TetherLibre' -and $S.fase -eq 'conectado')) }).Count) {
+        if (-not $E.usbSolo) { $E.usbSolo = $true; Evento 'aviso' 'El anclaje USB del celular es la única red con internet del PC: no se desactiva, pero gasta datos de compartir. Apágalo en el celular y usa TetherLibre.' }
+        return
+    }
+    $E.usbSolo = $false; $E.usbBloqueando = $true
+    Diferir $null ${function:Desactivar-Adaptadores} @($usb, $false, $ArchAnclajeOff) {
+        param($ctx, $sal)
+        $E.usbBloqueando = $false; $E.usbEspera = (Get-Date).AddSeconds($(if ($sal.error) { 300 } else { 10 }))
+        if ($sal.error) { if ($sal.error -ne $E.usbError) { Evento 'aviso' "Windows tiene conectado el anclaje USB del celular y no se pudo desactivar ($($sal.error)): apágalo en el celular, gasta datos de compartir." }; $E.usbError = $sal.error }
+        else { $E.usbError = ''; Evento 'aviso' "Windows tenía conectado el anclaje USB del celular ($($sal.res)): se desactivó para que no gaste datos de compartir." }
+    }
+}
+
+function Reactivar-Pendientes {
+    if ($Ajustes.apagarAnclaje -or $E.usbBloqueando -or (Get-Date) -lt $E.usbEspera) { return }
+    $E.usbEspera = (Get-Date).AddMinutes(1)
+    if (-not (Test-Path -LiteralPath $ArchAnclajeOff) -or -not (Get-Item -LiteralPath $ArchAnclajeOff).Length) { return }
+    $E.usbBloqueando = $true
+    Diferir $null ${function:Desactivar-Adaptadores} @([string[]]@(), $true, $ArchAnclajeOff) {
+        param($ctx, $sal)
+        $E.usbBloqueando = $false
+        if ($sal.res) { Evento 'info' "Se volvió a activar en Windows el anclaje USB ($($sal.res))" }
+        if ($sal.error -and $sal.error -ne $E.usbError) { Evento 'aviso' "No se pudo volver a activar en Windows el anclaje USB: $($sal.error)" }
+        $E.usbError = [string]$sal.error
+    }
+}
+
 function Paso {
+    Bloquear-AnclajeWindows; Reactivar-Pendientes
     if (-not $S.quiere) {
         if ($S.fase -ne 'detenido' -and $S.fase -ne 'error') { Detener-Todo; Fase 'detenido' 'Datos del celular apagados'; Evento 'info' 'Datos del celular apagados' }
         elseif ($S.fase -eq 'error' -and $S.mensaje -eq $E.tunMsg) { Fase 'detenido' 'Datos del celular apagados' }
@@ -2627,7 +2710,7 @@ function Escribir-Diagnostico {
         $c = $S.cel
         $d = [ordered]@{
             t = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); versionApp = $VersionApp; revision = $RevServidor; carpeta = $Raiz
-            fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere; modo = $Proc.modo; red = $E.red; adaptador = (Aviso-Tun)
+            fase = $S.fase; mensaje = $S.mensaje; quiere = $S.quiere; modo = $Proc.modo; red = $E.red; adaptador = (Aviso-Tun); lanzador = (Ultimas-Lanzador)
             procesos = [ordered]@{ pc = [bool]($Proc.pc -and -not $Proc.pc.HasExited); celular = [bool]($Proc.cel -and -not $Proc.cel.HasExited) }
             celular = [ordered]@{ marca = $c.marca; modelo = $c.modelo; android = $c.android; abi = $c.abi; operador = $c.operador; red = $c.red; senal = $c.senal; anclaje = $c.anclaje; wifi = $c.wifi }
             seguridad = [ordered]@{ carpeta = $Seg.carpeta; integridad = $Seg.integridad; rechazos = $Seg.rechazos }
@@ -2743,6 +2826,7 @@ function Hmac([string]$clave, [string]$texto) {
 # ======================= Inicio con Windows y actualizaciones =======================
 $ExeApp = Join-Path $Raiz 'TetherLibre.exe'
 $NombreTarea = 'TetherLibre'
+$NombreTareaMotor = 'TetherLibre Motor'
 function Estado-Inicio {
     $t = $null; try { $t = Get-ScheduledTask -TaskName $NombreTarea -ErrorAction Stop } catch { }
     $reg = $null; try { $reg = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $NombreTarea -ErrorAction Stop).$NombreTarea } catch { }
@@ -2755,16 +2839,117 @@ function Leer-Inicio($sal, [string]$Defs, [string]$NombreTarea, [string]$ExeApp,
     . ([scriptblock]::Create($Defs))
     try { $sal.res = Estado-Inicio } catch { $sal.error = $_.Exception.Message }
 }
+function Ruta-Final([string]$archivo) {
+    # Ruta real de un archivo según Windows (sin enlaces, unidades subst ni nombres cortos); '' si no se puede saber.
+    try {
+        Add-Type -Namespace TetherLibreLanzador -Name Ruta -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle h, System.Text.StringBuilder b, uint n, uint f);'
+        $fs = [IO.File]::Open($archivo, 'Open', 'Read', 'ReadWrite, Delete')
+        try {
+            $b = New-Object Text.StringBuilder 2048
+            if (-not [TetherLibreLanzador.Ruta]::GetFinalPathNameByHandleW($fs.SafeFileHandle, $b, 2048, 0)) { return '' }
+            return ($b.ToString() -replace '^\\\\\?\\UNC\\', '\\' -replace '^\\\\\?\\', '')
+        } finally { $fs.Dispose() }
+    } catch { return '' }
+}
+
+function Lanzador-Valido {
+    # El lanzador sirve si la carpeta está blindada, su ruta es la real (el lanzador la compara igual) y el archivo es el
+    # de esta copia de TetherLibre (otra copia pudo reescribirlo).
+    $lz = Join-Path $DirPrograma 'lanzador.ps1'
+    if ($Seg.carpeta -ne 'blindada' -or $Raiz -match '[\[\]`]' -or -not $E.rutaExacta) { return $false }
+    try { return [IO.File]::ReadAllText($lz) -eq (Texto-Lanzador) } catch { return $false }
+}
+
+function Texto-Lanzador {
+    # Lo corre la tarea «TetherLibre Motor» como administrador desde la carpeta de datos (solo administradores escriben ahí).
+    # Antes de abrir el motor comprueba que la carpeta del programa siga siendo solo de administradores (si alguien la
+    # cambió por otra o por un enlace, no abre nada) y que la ventana de esa carpeta esté abierta.
+    $t = @'
+# TetherLibre · lanzador del motor. Lo escribe el motor; lo corre la tarea «TetherLibre Motor» como administrador.
+param([string]$Token = '', [string]$Verificador = '')
+$ErrorActionPreference = 'Stop'
+$raiz = '@@RAIZ@@'
+$guion = [IO.Path]::Combine($raiz, 'scripts', 'servidor.ps1')
+$registro = [IO.Path]::Combine($env:ProgramData, 'TetherLibre', 'lanzador.log')
+function Salir([int]$codigo, [string]$motivo) {
+    try {
+        if ((Test-Path -LiteralPath $registro) -and (Get-Item -LiteralPath $registro).Length -gt 65536) { [IO.File]::WriteAllLines($registro, [string[]]@([IO.File]::ReadAllLines($registro) | Select-Object -Last 200)) }
+        [IO.File]::AppendAllText($registro, (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + "  no se abrió el motor: $motivo`r`n")
+    } catch { }
+    exit $codigo
+}
+function Ruta-Final($fs) {
+    Add-Type -Namespace TetherLibreLanzador -Name Ruta -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle h, System.Text.StringBuilder b, uint n, uint f);'
+    $b = New-Object Text.StringBuilder 2048
+    if (-not [TetherLibreLanzador.Ruta]::GetFinalPathNameByHandleW($fs.SafeFileHandle, $b, 2048, 0)) { return '' }
+    return ($b.ToString() -replace '^\\\\\?\\UNC\\', '\\' -replace '^\\\\\?\\', '')
+}
+# PowerShell toma [ ] y ` de una ruta como comodines: esas carpetas no se usan.
+if ($raiz -match '[\[\]`]') { Salir 9 'la carpeta tiene corchetes o acento grave' }
+# servidor.ps1 queda abierto mientras corre el motor: con un archivo abierto Windows no deja renombrar ni cambiar sus
+# carpetas, así lo que se revisa abajo es lo mismo que se abre (nadie lo puede cambiar entre la revisión y la apertura).
+try { $fijo = [IO.File]::Open($guion, 'Open', 'Read', 'ReadWrite, Delete') } catch { Salir 9 "no se pudo abrir $guion" }
+$permitidos = @('S-1-5-32-544', 'S-1-5-18')
+$escritura = [int][Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership, DeleteSubdirectoriesAndFiles' -bor 0x10000000 -bor 0x40000000
+function Segura($acl) {
+    if ($permitidos -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ("$($r.AccessControlType)" -eq 'Allow' -and $permitidos -notcontains $r.IdentityReference.Value -and ([int]$r.FileSystemRights -band $escritura) -ne 0) { return $false }
+    }
+    return $true
+}
+try {
+    # Lo abierto tiene que ser exactamente ese servidor.ps1 (la ruta final que da Windows), sin enlaces en ningún punto.
+    if ((Ruta-Final $fijo) -ne $guion) { Salir 9 "$guion pasa por un enlace" }
+    if (-not (Segura $fijo.GetAccessControl())) { Salir 9 "$guion no es solo de administradores" }
+    foreach ($d in @($raiz, [IO.Path]::Combine($raiz, 'scripts'))) { if (-not (Segura ([IO.Directory]::GetAccessControl($d)))) { Salir 9 "$d no es solo de administradores" } }
+} catch { Salir 9 "no se pudo revisar la carpeta: $($_.Exception.Message)" }
+# La ventana de esa carpeta tiene que estar abierta (durante una actualización puede llamarse TetherLibre.anterior.exe).
+$exes = @([IO.Path]::Combine($raiz, 'TetherLibre.exe'), [IO.Path]::Combine($raiz, 'TetherLibre.anterior.exe'))
+if (-not @(Get-Process -Name 'TetherLibre' -ErrorAction SilentlyContinue | Where-Object { $exes -contains $_.Path }).Count) { Salir 8 'la ventana de TetherLibre no está abierta' }
+& $guion -Token $Token -Verificador $Verificador
+exit $LASTEXITCODE
+'@
+    return $t.Replace('@@RAIZ@@', $Raiz.Replace("'", "''"))
+}
+
+function Preparar-TareaMotor($sal, [string]$nombre, [string]$lanzador, [string]$texto, [bool]$blindada, [string]$inicio) {
+    # La ventana abre el motor con esta tarea (permisos de administrador ya dados), así Windows no pregunta cada vez. La
+    # tarea corre el lanzador de la carpeta de datos, no el programa: sin carpeta blindada no se deja.
+    try {
+        $t = $null; try { $t = Get-ScheduledTask -TaskName $nombre -ErrorAction Stop } catch { }
+        if (-not $blindada) { if ($t) { Unregister-ScheduledTask -TaskName $nombre -Confirm:$false -ErrorAction Stop; $sal.res = 'quitada' }; return }
+        if (-not (Test-Path -LiteralPath $lanzador) -or [IO.File]::ReadAllText($lanzador) -ne $texto) { [IO.File]::WriteAllText($lanzador, $texto, (New-Object Text.UTF8Encoding $true)) }
+        $yo = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        # El inicio con Windows ya no necesita permisos de administrador: la ventana abre el motor con esta tarea.
+        try {
+            $ti = Get-ScheduledTask -TaskName $inicio -ErrorAction Stop
+            if ("$($ti.Principal.RunLevel)" -eq 'Highest') { Set-ScheduledTask -TaskName $inicio -Principal (New-ScheduledTaskPrincipal -UserId $yo -LogonType Interactive -RunLevel Limited) -ErrorAction Stop | Out-Null }
+        } catch { }
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$lanzador`""
+        $u = [string]$(if ($t) { $t.Principal.UserId } else { '' })
+        $mia = $u -and ($u -eq $yo -or $yo -like "*\$u" -or $u -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        if ($mia -and [string]$t.Actions[0].Execute -eq $ps -and [string]$t.Actions[0].Arguments -eq $arg) { return }
+        $accion = New-ScheduledTaskAction -Execute $ps -Argument $arg -WorkingDirectory (Split-Path -Parent $lanzador)
+        $quien = New-ScheduledTaskPrincipal -UserId $yo -LogonType Interactive -RunLevel Highest
+        $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
+        Register-ScheduledTask -TaskName $nombre -Action $accion -Principal $quien -Settings $ajustes -Description 'Abre el motor de TetherLibre sin pedir permiso cada vez.' -Force -ErrorAction Stop | Out-Null
+        $sal.res = 'lista'
+    } catch { $sal.error = $_.Exception.Message }
+}
+
 function Cambiar-Inicio([bool]$activo) {
     try { Unregister-ScheduledTask -TaskName $NombreTarea -Confirm:$false -ErrorAction Stop } catch { }
     try { Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $NombreTarea -ErrorAction Stop } catch { }
     if (-not $activo) { Evento 'info' 'TetherLibre ya no se abre al iniciar Windows'; return }
     if ($Seg.carpeta -eq 'blindada') {
-        # Carpeta blindada: tarea programada con permisos de administrador, así Windows no pide permiso cada vez.
+        # Carpeta blindada: tarea programada sin permisos de administrador; la ventana abre el motor con la tarea
+        # «TetherLibre Motor», así Windows no pide permiso cada vez.
         $yo = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $accion = New-ScheduledTaskAction -Execute $ExeApp -Argument '--bandeja' -WorkingDirectory $Raiz
         $disparo = New-ScheduledTaskTrigger -AtLogOn -User $yo; $disparo.Delay = 'PT15S'
-        $quien = New-ScheduledTaskPrincipal -UserId $yo -LogonType Interactive -RunLevel Highest
+        $quien = New-ScheduledTaskPrincipal -UserId $yo -LogonType Interactive -RunLevel Limited
         $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
         Register-ScheduledTask -TaskName $NombreTarea -Action $accion -Trigger $disparo -Principal $quien -Settings $ajustes -Description 'Abre TetherLibre junto al reloj al iniciar sesión.' -ErrorAction Stop | Out-Null
         Evento 'info' 'TetherLibre se abrirá al iniciar Windows (sin pedir permiso)'
@@ -2957,6 +3142,8 @@ function Relanzar-Motor {
     # Reinicio sin volver a pedir permiso: este motor ya es administrador y abre el nuevo con la misma sesión de la ventana.
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Token $Token -Verificador $Verificador"
+    # Con la carpeta blindada, por el lanzador: revisa la carpeta y deja servidor.ps1 fijado antes de abrirlo.
+    if (Lanzador-Valido) { $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $DirPrograma 'lanzador.ps1')`" -Token $Token -Verificador $Verificador" }
     Start-Process -FilePath $ps -ArgumentList $arg -WindowStyle Hidden -WorkingDirectory $Raiz
 }
 
@@ -3076,7 +3263,11 @@ function Atender($ctx) {
             if ($null -ne $cuerpo.discreto) { $Ajustes.discreto = [bool]$cuerpo.discreto }
             if ($null -ne $cuerpo.monitoreo) { $Ajustes.monitoreo = [bool]$cuerpo.monitoreo }
             if ($null -ne $cuerpo.quicTcp) { $Ajustes.quicTcp = [bool]$cuerpo.quicTcp }
-            if ($null -ne $cuerpo.apagarAnclaje) { $Ajustes.apagarAnclaje = [bool]$cuerpo.apagarAnclaje }
+            if ($null -ne $cuerpo.apagarAnclaje) {
+                $Ajustes.apagarAnclaje = [bool]$cuerpo.apagarAnclaje
+                # Al apagar el ajuste, Windows vuelve a poder usar el anclaje USB que TetherLibre había desactivado.
+                if (-not $Ajustes.apagarAnclaje) { $E.usbEspera = [datetime]::MinValue }
+            }
             if ($null -ne $cuerpo.torrentCel) { $Ajustes.torrentCel = [bool]$cuerpo.torrentCel }
             if ($null -ne $cuerpo.alertaNueva) { $Ajustes.alertaNueva = [bool]$cuerpo.alertaNueva }
             if ($null -ne $cuerpo.prioridad) { $Ajustes.prioridad = [bool]$cuerpo.prioridad; Evento 'info' "Prioridad del juego $(if ($Ajustes.prioridad) { 'activa' } else { 'apagada' })" }
@@ -3301,6 +3492,12 @@ try {
     $PuertoNcsi = $OyenteNcsi.LocalEndpoint.Port; $Hilos.ncsi = Iniciar-Hilo $RespuestaNcsi @($OyenteNcsi, $Hilos)
 } catch { $PuertoNcsi = 0; Anotar-Arranque "Respuesta local a la prueba de internet de Windows no disponible: $($_.Exception.Message)" }
 Anotar-Arranque "Ajustes, reinicio, actualizaciones e inicio con Windows revisados"
+$E.rutaExacta = ((Ruta-Final $PSCommandPath) -eq $PSCommandPath)
+Diferir $null ${function:Preparar-TareaMotor} @($NombreTareaMotor, (Join-Path $DirPrograma 'lanzador.ps1'), (Texto-Lanzador), ($Seg.carpeta -eq 'blindada' -and $Raiz -notmatch '[\[\]`]' -and $E.rutaExacta), $NombreTarea) {
+    param($ctx, $sal)
+    if ($sal.error) { Evento 'aviso' "No se pudo preparar el arranque sin permiso de Windows: $($sal.error)" }
+    elseif ($sal.res -eq 'lista') { Evento 'info' 'Desde ahora TetherLibre abre su motor sin pedir permiso de Windows' }
+}
 try { Cargar-Resumen } catch { Anotar-Arranque "Resumen del historial no se pudo leer: $($_.Exception.Message)" }
 try { Asegurar-Dia } catch {
     # Si el consumo de hoy no se puede leer, se aparta (no se borra) y el día sigue desde cero.

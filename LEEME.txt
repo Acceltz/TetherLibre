@@ -337,6 +337,11 @@ SI ALGO FALLA
 - "Windows no deja crear el adaptador de TetherLibre": el controlador del adaptador
   anterior quedó en memoria. Reinicia Windows; mientras tanto el PC usa su red normal
   y TetherLibre lo reintenta cada 3 minutos.
+- Con "Apagar el anclaje USB del celular" activo, TetherLibre desactiva en Windows el
+  adaptador del anclaje USB (también el de algunos módems USB que Windows muestra con el
+  mismo nombre). Para usarlo, apaga ese ajuste: TetherLibre lo vuelve a activar.
+  Si después de desinstalar el anclaje USB no funciona: Administrador de dispositivos >
+  Adaptadores de red > clic derecho en el del celular > Habilitar dispositivo.
 
 
 LIMITACIONES
