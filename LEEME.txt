@@ -17,7 +17,7 @@ dentro de OneDrive (por ejemplo C:\TetherLibre) y abre TetherLibre.exe.
 La primera vez, TetherLibre blinda su propia carpeta: solo un administrador puede
 modificarla. Para moverla o borrarla después, Windows pedirá permiso. Si la carpeta
 está dentro de OneDrive no la blinda y lo avisa en el panel (Protección > Carpeta).
-Sus datos, claves y registros quedan en C:\ProgramData\TetherLibre, que solo pueden
+Sus datos, claves y registros quedan en su carpeta datos-programa, que solo pueden
 abrir los administradores.
 
 
@@ -98,7 +98,7 @@ Si el cable se suelta con los datos del celular en uso, el tráfico queda reteni
 IDENTIDAD DEL PC ANTE EL CELULAR
 El permiso que das en el celular queda ligado a una llave de este PC, guardada en
 tu perfil de Windows (carpeta .android) y con una copia protegida en
-C:\ProgramData\TetherLibre\adb. Borrar o reinstalar TetherLibre no la toca: el
+datos-programa\adb. Desinstalar o reinstalar TetherLibre no la toca: el
 celular lo seguirá reconociendo sin volver a pedir permiso.
 
 
@@ -303,7 +303,7 @@ PROTECCIÓN
   desde páginas web o con un encabezado Host falso; tras 20 claves erradas en un
   minuto, las claves erradas se rechazan durante 2 minutos (la ventana, que tiene
   la clave correcta, sigue funcionando). Todo queda en Registro y en
-  C:\ProgramData\TetherLibre\registros\seguridad.log.
+  datos-programa\registros\seguridad.log.
 - La ventana comprueba con una prueba criptográfica que el motor al que se conecta
   es el de TetherLibre y no un programa que ocupe su puerto, y no navega a ninguna
   otra dirección.
@@ -313,7 +313,7 @@ PROTECCIÓN
   cambia, no se ejecuta. Esto detecta archivos dañados o reemplazados por otro
   usuario sin permisos de administrador; no protege contra alguien que ya es
   administrador del PC, porque las huellas viven en la misma carpeta.
-- La configuración y las claves quedan en C:\ProgramData\TetherLibre\datos, que
+- La configuración y las claves quedan en datos-programa\datos, que
   solo pueden leer los administradores.
 - Si no usas TetherLibre por un tiempo largo, apaga la Depuración USB del celular.
 

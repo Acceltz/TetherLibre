@@ -21,7 +21,10 @@ $Host.UI.RawUI.WindowTitle = 'TetherLibre · servidor (no cerrar esta ventana)'
 $Raiz       = Split-Path -Parent $PSScriptRoot
 $DirBin     = Join-Path $Raiz 'bin'
 $DirUI      = Join-Path $Raiz 'ui'
-$DirPrograma = Join-Path $env:ProgramData 'TetherLibre'
+# Datos, claves y registros: dentro de la carpeta del programa, solo para administradores (hasta la 10s estaban en
+# C:\ProgramData\TetherLibre; el arranque los mueve una vez).
+$DirPrograma = Join-Path $Raiz 'datos-programa'
+$DirAntiguo = Join-Path $env:ProgramData 'TetherLibre'
 $DirDatos   = Join-Path $DirPrograma 'datos'
 $ArchAnclajeOff = Join-Path $DirDatos 'anclaje-desactivado.txt'
 $DirConsumo = Join-Path $DirDatos 'consumo'
@@ -29,7 +32,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.04.1'
-$RevServidor = '10s'
+$RevServidor = '10t'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -396,7 +399,7 @@ function Se-Puede-Escribir([string]$dir) {
 }
 
 function Proteger-Carpetas {
-    # Datos, claves y registros: en ProgramData, solo para administradores (aunque alguien haya creado la carpeta antes).
+    # Datos, claves y registros: en datos-programa, solo para administradores (aunque alguien haya creado la carpeta antes).
     foreach ($d in @($DirPrograma, $DirDatos, $DirConsumo, $DirLog)) { [void][IO.Directory]::CreateDirectory($d) }
     # Una carpeta de datos que es un enlace (alguien la creó antes) no se protege: los permisos irían a otro lado.
     if ((Get-Item -LiteralPath $DirPrograma -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { Evento 'seguridad' "$DirPrograma es un enlace: no se protege y TetherLibre pedirá permiso de Windows al abrir."; return }
@@ -424,7 +427,7 @@ function Proteger-Carpetas {
         return
     }
     $raizUnidad = ([IO.Path]::GetPathRoot($Raiz)).TrimEnd('\') -eq $Raiz.TrimEnd('\')
-    $propios = @('TetherLibre.exe', 'TetherLibre.anterior.exe', 'scripts', 'ui', 'bin', 'licencias', 'runtimes', 'LEEME.txt', 'diagnostico', 'capturas', 'actualizacion', 'manifiesto.json',
+    $propios = @('TetherLibre.exe', 'TetherLibre.anterior.exe', 'scripts', 'ui', 'bin', 'licencias', 'runtimes', 'LEEME.txt', 'diagnostico', 'capturas', 'actualizacion', 'manifiesto.json', 'datos-programa',
         'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'Desinstalar.exe')
     $ajenos = @(Get-ChildItem -LiteralPath $Raiz -Force -ErrorAction SilentlyContinue | Where-Object { $propios -notcontains $_.Name })
     $enlaces = @(Get-ChildItem -LiteralPath $Raiz -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue)
@@ -434,6 +437,8 @@ function Proteger-Carpetas {
         return
     }
     try { Aplicar-Permisos $Raiz $true } catch { }
+    # Lo anterior deja todo heredando lectura para Usuarios: los datos vuelven a ser solo de administradores.
+    try { Aplicar-Permisos $DirPrograma $false } catch { }
     $Seg.carpeta = if ((Revisar-Carpeta) -and (Se-Puede-Escribir $Raiz)) { 'blindada' } else { 'con permisos de escritura ajenos' }
     if ($Seg.carpeta -ne 'blindada') { Evento 'seguridad' 'No se pudo blindar la carpeta del programa: otros usuarios podrían modificarla.' }
 }
@@ -498,7 +503,7 @@ function Asegurar-Paquete([string]$clave) {
 # ======================= Celular =======================
 function Guardar-IdentidadAdb {
     # La llave con la que el celular reconoce a este PC vive en el perfil del usuario (.android) y tiene una copia
-    # protegida en ProgramData: si falta en el perfil se repone, así reinstalar TetherLibre no pide autorizar de nuevo.
+    # protegida en datos-programa: si falta en el perfil se repone, así reinstalar TetherLibre no pide autorizar de nuevo.
     $perfil = Join-Path $env:USERPROFILE '.android'
     $copia = Join-Path $DirPrograma 'adb'
     [void][IO.Directory]::CreateDirectory($copia)
@@ -3104,7 +3109,7 @@ param([string]$Token = '', [string]$Verificador = '')
 $ErrorActionPreference = 'Stop'
 $raiz = '@@RAIZ@@'
 $guion = [IO.Path]::Combine($raiz, 'scripts', 'servidor.ps1')
-$registro = [IO.Path]::Combine($env:ProgramData, 'TetherLibre', 'lanzador.log')
+$registro = [IO.Path]::Combine($raiz, 'datos-programa', 'lanzador.log')
 function Salir([int]$codigo, [string]$motivo) {
     try {
         if ((Test-Path -LiteralPath $registro) -and (Get-Item -LiteralPath $registro).Length -gt 65536) { [IO.File]::WriteAllLines($registro, [string[]]@([IO.File]::ReadAllLines($registro) | Select-Object -Last 200)) }
@@ -3316,7 +3321,7 @@ function Aplicar-Actualizacion($huellas) {
         $destino = Join-Path $Raiz (Ruta-Local $x.archivo)
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destino))
         if ($x.archivo -eq 'TetherLibre.exe') {
-            # Un .exe abierto no se puede sobrescribir, pero sí cambiar de nombre; la copia anterior se guarda en ProgramData.
+            # Un .exe abierto no se puede sobrescribir, pero sí cambiar de nombre; la copia anterior se guarda en datos-programa.
             $viejo = Join-Path $Raiz 'TetherLibre.anterior.exe'
             if (Test-Path -LiteralPath $viejo) {
                 $dirAnt = Join-Path $DirPrograma 'anteriores'; [void][IO.Directory]::CreateDirectory($dirAnt)
@@ -3677,6 +3682,12 @@ try { if (Test-Path $ArchArranque) { Move-Item -LiteralPath $ArchArranque -Desti
 function Anotar-Arranque([string]$t) { try { [IO.File]::AppendAllText($ArchArranque, ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff') + '  ' + $t + "`r`n"), $Utf8) } catch { } }
 trap { Anotar-Arranque ("Error que cerró el motor: " + $_.Exception.Message + ' | ' + $_.ScriptStackTrace); break }
 Anotar-Arranque "Motor $RevServidor ($VersionApp), PID $PID, PowerShell $($PSVersionTable.PSVersion)"
+# Hasta la 10s los datos estaban en C:\ProgramData\TetherLibre: se mueven (no se copian) a datos-programa, sin pisar lo
+# que ya esté aquí. robocopy quita la carpeta vieja cuando queda vacía.
+if (Test-Path -LiteralPath $DirAntiguo) {
+    & robocopy.exe $DirAntiguo $DirPrograma /E /MOVE /XO /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    Anotar-Arranque "Datos de $DirAntiguo movidos a $DirPrograma (robocopy $LASTEXITCODE$(if (Test-Path -LiteralPath $DirAntiguo) { '; la carpeta vieja no quedó vacía' }))"
+}
 try { Cargar-Registro } catch { Anotar-Arranque "Registro anterior no se pudo leer: $($_.Exception.Message)" }
 # Se escucha apenas arranca: las consultas de la ventana esperan en cola mientras el motor termina de prepararse. Si el motor
 # anterior se está cerrando (reinicio), el puerto se libera en unos segundos.

@@ -6,7 +6,7 @@ RequestExecutionLevel admin
 
 !define NOMBRE "TetherLibre"
 !ifndef VERSION
-  !define VERSION "2026.12.02.2"
+  !define VERSION "2026.12.04.1"
 !endif
 !ifndef ORIGEN
   !define ORIGEN "/home/claude/kit/TetherLibre"
@@ -129,7 +129,7 @@ Section "Uninstall"
   nsExec::Exec 'schtasks /Delete /TN "TetherLibre Motor" /F'
   Delete "$APPDATA\TetherLibre\lanzador.ps1"
   ; El anclaje USB que TetherLibre desactivó en Windows vuelve a quedar activo.
-  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath (Join-Path $$env:ProgramData 'TetherLibre\datos\anclaje-desactivado.txt') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $$_ } | ForEach-Object { $$p = $$_ -split [char]9; $$a = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $$_.Name -eq $$p[0] }); if ($$a.Count) { $$a | Enable-NetAdapter -Confirm:$$false -ErrorAction SilentlyContinue } elseif ($$p.Count -gt 1 -and $$p[1]) { $$pu = Join-Path $$env:windir 'Sysnative\pnputil.exe'; if (-not (Test-Path $$pu)) { $$pu = 'pnputil.exe' }; & $$pu /enable-device $$p[1] | Out-Null } }"`
+  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath '$INSTDIR\datos-programa\datos\anclaje-desactivado.txt' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $$_ } | ForEach-Object { $$p = $$_ -split [char]9; $$a = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $$_.Name -eq $$p[0] }); if ($$a.Count) { $$a | Enable-NetAdapter -Confirm:$$false -ErrorAction SilentlyContinue } elseif ($$p.Count -gt 1 -and $$p[1]) { $$pu = Join-Path $$env:windir 'Sysnative\pnputil.exe'; if (-not (Test-Path $$pu)) { $$pu = 'pnputil.exe' }; & $$pu /enable-device $$p[1] | Out-Null } }"`
   Pop $0
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TetherLibre"
   Delete "$DESKTOP\TetherLibre.lnk"
@@ -153,6 +153,10 @@ Section "Uninstall"
     RMDir /r "$INSTDIR\diagnostico"
     RMDir /r "$INSTDIR\actualizacion"
     RMDir /r "$APPDATA\TetherLibre"
+    ; El registro y la sesión de la ventana están en el perfil de quien desinstala.
+    SetShellVarContext current
+    RMDir /r "$LOCALAPPDATA\TetherLibre"
+    SetShellVarContext all
   conservar:
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${CLAVE_DESINSTALAR}"

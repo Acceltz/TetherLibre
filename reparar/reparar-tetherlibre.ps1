@@ -1,7 +1,7 @@
 ﻿# Repara TetherLibre cuando no abre: guarda los registros para revisarlos, prueba el motor actual e instala la versión nueva.
 $ErrorActionPreference = 'Continue'
 $app = 'D:\Programas\TetherLibre'
-$pd = Join-Path $env:ProgramData 'TetherLibre'
+$pd = Join-Path $app 'datos-programa'
 $rev = Join-Path $app ('diagnostico\revision ' + (Get-Date).ToString('yyyy-MM-dd HH-mm'))
 New-Item -ItemType Directory -Force $rev | Out-Null
 Start-Transcript -Path (Join-Path $rev 'reparacion.txt') -Force | Out-Null
