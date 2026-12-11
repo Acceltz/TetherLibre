@@ -1,7 +1,7 @@
 # Arma ui/app.css: las fuentes incrustadas (SIL OFL 1.1) que ya trae el app.css actual + fuente-ui/estilo.css.
-# Uso: python3 construir_css.py   (desde la carpeta del código)
+# Uso: python3 herramientas/construir_css.py
 import os
-aqui = os.path.dirname(os.path.abspath(__file__))
+aqui = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # la raíz del repositorio
 css = os.path.join(aqui, 'ui', 'app.css')
 fuentes = [l for l in open(css, encoding='utf-8').read().split('\n') if l.startswith('/* Fuentes incrustadas') or l.startswith('@font-face')]
 if not fuentes: raise SystemExit('ui/app.css no trae las fuentes incrustadas')
