@@ -37,7 +37,7 @@ function Detectar-Juego {
     # Un juego es: uno de la lista conocida, uno que el usuario marcó, o el programa que está al frente con tráfico UDP hacia
     # internet (así juegan casi todos los juegos en línea), salvo navegadores, llamadas, programas de Windows y torrents.
     $fg = Proceso-AlFrente
-    $marcados = @($Ajustes.juegos); $tp = $null
+    $marcados = @($Ajustes.juegos); $tp = $null; $frente = $null
     foreach ($c in @($E.snap)) {
         $a = [string]$c.app
         if (@($Ajustes.noJuegos) -contains $a) { continue }
@@ -49,11 +49,12 @@ function Detectar-Juego {
         # Un programa de torrent al frente (lo dicen sus conexiones BitTorrent de hoy) tampoco es juego.
         if ($alFrente -and -not $conocido) { if ($null -eq $tp) { $tp = @(Programas-Torrent) }; if ($tp -contains $a) { $alFrente = $false } }
         if ($alFrente) { $Prio.frenteT = Get-Date }
-        if ($conocido -or $alFrente) {
-            return @{ app = $a; ip = [string]$c.ip; ruta = [string]$c.ruta; nombre = $(if ($ProcesosJuego[$a]) { $ProcesosJuego[$a] } else { $a -replace '\.exe$', '' }) }
-        }
+        $j = @{ app = $a; ip = [string]$c.ip; ruta = [string]$c.ruta; nombre = $(if ($ProcesosJuego[$a]) { $ProcesosJuego[$a] } else { $a -replace '\.exe$', '' }) }
+        # Uno conocido gana siempre; el que está al frente solo si no hay ninguno conocido (antes ganaba el primero de la lista).
+        if ($conocido) { return $j }
+        if ($alFrente -and -not $frente) { $frente = $j }
     }
-    return $null
+    return $frente
 }
 function Capacidad-Medida {
     # Mayor velocidad sostenida (3 s) que se ha visto con los datos del celular; se recuerda entre sesiones. Solo cuenta con
@@ -466,10 +467,13 @@ function Icmp-Celular {
         if (([DateTime]::Now - $t0).TotalSeconds -lt 1) { Start-Sleep -Seconds 1 }
     }
 }
-function Metricas-Enlace([string]$k) {
-    # Último minuto: mediana, p95, jitter (diferencia media entre muestras seguidas), pérdida y puntaje (menor es mejor).
+function Metricas-Enlace([string]$k, [string[]]$solo = @()) {
+    # Último minuto: mediana, p95, jitter (diferencia media entre muestras seguidas del mismo destino), pérdida y puntaje
+    # (menor es mejor). $solo: los destinos que responden en las dos redes, para comparar lo mismo (el servidor del juego
+    # suele estar mucho más lejos que 1.1.1.1; si solo una red lo alcanza, esa red parecería peor sin serlo).
     $x = Muestras-Vivas $k 60
     $l = @(if ($x) { $x.lista })
+    if ($solo.Count) { $f = @($l | Where-Object { $solo -contains [string]$_.d }); if ($f.Count -ge 3) { $l = $f } }
     if ($x -and $x.min.Count) { $Red2['respondio' + $k] = $true }
     # Muestras sin ningún destino que responda: si esa red ya respondió en la sesión (p. ej. el Wi-Fi sin IP), está caída; si
     # nunca respondió (el operador filtra el ping), no se juzga por el ping.
@@ -484,8 +488,11 @@ function Metricas-Enlace([string]$k) {
     if ($ok.Count) {
         $orden = @($ok | Sort-Object)
         $o.mediana = $orden[[int][math]::Floor(($orden.Count - 1) / 2)]; $o.p95 = $orden[[int][math]::Floor(0.95 * ($orden.Count - 1))]
-        $d = 0.0; for ($k2 = 1; $k2 -lt $ok.Count; $k2++) { $d += [math]::Abs($ok[$k2] - $ok[$k2 - 1]) }
-        $o.jitter = [math]::Round($d / [math]::Max(1, $ok.Count - 1), 1)
+        # Entre destinos distintos la diferencia es la distancia entre ellos, no jitter: solo se comparan seguidas del mismo.
+        $ant = @{}; $d = 0.0; $nd = 0
+        foreach ($m in $l) { $dd = [string]$m.d; $vv = [double]$m.v; if ($vv -lt 0) { continue }
+            if ($ant.ContainsKey($dd)) { $d += [math]::Abs($vv - $ant[$dd]); $nd++ }; $ant[$dd] = $vv }
+        $o.jitter = [math]::Round($d / [math]::Max(1, $nd), 1)
         $o.puntaje = [math]::Round($o.p95 + 2 * $o.jitter + 25 * $o.perdida, 1)
     }
     return $o
@@ -594,7 +601,9 @@ function Revisar-Redes {
     $cambioPartida = [bool]$Prio.partidaDesde -ne [bool]$Red2.enPartida
     if (-not $cambioPartida -and ($ahora - $Red2.evalT).TotalSeconds -lt 5) { return }
     $Red2.evalT = $ahora; $Red2.enPartida = [bool]$Prio.partidaDesde
-    $m = @{ celular = (Metricas-Enlace 'celular'); wifi = (Metricas-Enlace 'wifi') }
+    $mc = Muestras-Vivas 'celular' 60; $mw = Muestras-Vivas 'wifi' 60
+    $comunes = [string[]]@(if ($mc -and $mw) { @($mc.min.Keys) | Where-Object { $mw.min.ContainsKey($_) } })
+    $m = @{ celular = (Metricas-Enlace 'celular' $comunes); wifi = (Metricas-Enlace 'wifi' $comunes) }
     $Red2.metricas = $m
     if (-not $m.celular -or -not $m.wifi) { return }
     if (-not $Red2.activa) { $Red2.activaDesde = $ahora }

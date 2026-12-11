@@ -9,7 +9,7 @@ Start-Transcript -Path (Join-Path $rev 'reparacion.txt') -Force | Out-Null
 function Detener-Todo([string]$clave) {
     # Primero se le pide al motor que se cierre: así cierra sing-box por las buenas (matarlo deja el controlador del
     # adaptador a medias). Si no se cierra en 15 s, se cierra a la fuerza como antes. Desde 10q puede venir del lanzador.
-    $motor = { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { ($_.CommandLine -like '*TetherLibre\scripts\servidor.ps1*' -or $_.CommandLine -like '*TetherLibre\lanzador.ps1*') -and $_.ProcessId -ne $PID }) }
+    $motor = { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { ($_.CommandLine -like '*TetherLibre\scripts\servidor.ps1*' -or $_.CommandLine -like '*TetherLibre\lanzador.ps1*' -or $_.CommandLine -like '*TetherLibre\datos-programa\lanzador.ps1*') -and $_.ProcessId -ne $PID }) }
     $vivos = & $motor
     if ($vivos.Count) {
         $claves = @($clave) + @($vivos | ForEach-Object { if ($_.CommandLine -match '-Token (\S+)') { $Matches[1] } })

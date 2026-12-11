@@ -32,7 +32,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.04.1'
-$RevServidor = '10u'
+$RevServidor = '10v'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -1029,7 +1029,7 @@ function Detener-PC {
     # anterior, que aún lo está cerrando por las buenas) también se espera mientras ese motor siga vivo.
     $ajenos = @($viejos | Where-Object { $suave -notcontains $_ -and -not $_.HasExited })
     if ($ajenos.Count -and $IsWindows -ne $false) {
-        try { if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*\scripts\servidor.ps1*' -or $_.CommandLine -like '*\TetherLibre\lanzador.ps1*') }).Count) { $suave += $ajenos } } catch { }
+        try { if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like '*\scripts\servidor.ps1*' -or $_.CommandLine -like '*\TetherLibre\lanzador.ps1*' -or $_.CommandLine -like '*\datos-programa\lanzador.ps1*') }).Count) { $suave += $ajenos } } catch { }
     }
     $hasta = (Get-Date).AddSeconds(12)
     foreach ($p in $suave) { $ms = [int]($hasta - (Get-Date)).TotalMilliseconds; if ($ms -gt 0) { try { [void]$p.WaitForExit($ms) } catch { } } }
@@ -1118,6 +1118,9 @@ function Reaplicar {
     Guardar-Ajustes
     if ($S.fase -eq 'conectado') { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Aplicando los ajustes' }
     elseif ($Proc.modo -eq 'monitor' -and $Ajustes.monitoreo) { Detener-PC; $E.monitorEspera = [datetime]::MinValue }
+    # Túnel del celular a medio reconectar: «canal» lo reusaría con la configuración vieja (un bloqueo nuevo no se
+    # aplicaría); queda pendiente y Paso lo rehace apenas esté «conectado».
+    elseif ($Proc.modo -eq 'celular') { $E.redAppsPend = $true }
     if (-not $Ajustes.monitoreo -and $Proc.modo -eq 'monitor') { Detener-PC; Evento 'info' 'Monitoreo de red apagado' }
 }
 
@@ -1279,10 +1282,11 @@ function Medir {
         if ($ip -and ($null -eq $prev -or $du -gt 0 -or $dd -gt 0)) {
             if (-not $Datos.dia.conv.ContainsKey($ck) -and $Datos.dia.conv.Count -ge 2000) { $ck = '(otras)' }
             $cv = Sumar $Datos.dia.conv $ck $du $dd
-            if (-not $cv.ip) { $cv.ip = $(if ($ck -eq '(otras)') { '(otras)' } else { $ip }); $cv.pt = $pto; $cv.p = $proto; $cv.h = $destino; $cv.apps = @(); $cv.n = 0; $cv.t1 = $ahora.ToString('yyyy-MM-ddTHH:mm:ss') }
+            # La fila «(otras)» junta miles de conversaciones: no lleva servidor (si no, Servidores le sumaba todas a uno solo).
+            if (-not $cv.ip) { $cv.ip = $(if ($ck -eq '(otras)') { '(otras)' } else { $ip }); $cv.pt = $pto; $cv.p = $proto; $cv.h = $(if ($ck -eq '(otras)') { '' } else { $destino }); $cv.apps = @(); $cv.n = 0; $cv.t1 = $ahora.ToString('yyyy-MM-ddTHH:mm:ss') }
             if (-not $prev) { $cv.n = [int]$cv.n + 1 }
             if ($cv.p -ne $proto -and $cv.p -in @('tcp', 'udp')) { $cv.p = $proto }
-            if ($destino -ne $ip) { $cv.h = $destino }
+            if ($destino -ne $ip -and $ck -ne '(otras)') { $cv.h = $destino }
             if (@($cv.apps) -notcontains $nombre -and @($cv.apps).Count -lt 6) { $cv.apps = @($cv.apps) + $nombre }
             $cv.t2 = $ahora.ToString('yyyy-MM-ddTHH:mm:ss')
         }
@@ -1297,14 +1301,15 @@ function Medir {
                 $AppsConocidas[$nombre] = (Get-Date).ToString('yyyy-MM-dd'); $E.appsCambio = $true
                 if ($E.appsListas -and $Ajustes.alertaNueva -and $nombre -notin @('Sin identificar', 'Conexiones breves', 'TetherLibre (motor)')) { Alerta 'aviso' "Primera vez que $nombre usa internet$(if ($ruta -and $ruta -ne $nombre) { " ($ruta)" })." "apps?buscar=$([uri]::EscapeDataString($nombre))" }
             }
-            if (-not $Datos.dia.hosts.ContainsKey($destino) -and $Datos.dia.hosts.Count -ge 3000) { $destino = '(otros destinos)' }
-            $h = Sumar $Datos.dia.hosts $destino $du $dd
+            # El tope del historial va en su propia variable: $destino sigue siendo el servidor real para la lista en vivo.
+            $hk = $destino; if (-not $Datos.dia.hosts.ContainsKey($hk) -and $Datos.dia.hosts.Count -ge 3000) { $hk = '(otros destinos)' }
+            $h = Sumar $Datos.dia.hosts $hk $du $dd
             $h.t = $ahora.ToString('yyyy-MM-ddTHH:mm:ss')
             if (-not $h.ips) { $h.ips = @() }; if (-not $h.apps) { $h.apps = @() }
             if ($ip -and @($h.ips) -notcontains $ip -and @($h.ips).Count -lt 8) { $h.ips = @($h.ips) + $ip }
             if (@($h.apps) -notcontains $nombre -and @($h.apps).Count -lt 8) { $h.apps = @($h.apps) + $nombre }
             # Consumo de cada aplicación con cada servidor (para ver los servidores de una sola aplicación).
-            $ak = "$nombre|$destino"
+            $ak = "$nombre|$hk"
             if (-not $Datos.dia.ah.ContainsKey($ak) -and $Datos.dia.ah.Count -ge 6000) { $ak = "$nombre|(otros destinos)" }
             $x = Sumar $Datos.dia.ah $ak $du $dd; $x.t = $h.t
             if (-not $prev -or ([double]$prev.u -eq 0 -and [double]$prev.d -eq 0)) { $x.n = [int]$x.n + 1 }
@@ -1579,7 +1584,8 @@ function Lista-Hosts([string]$rango = 'hoy', [string]$app = '') {
     $info = @{}
     foreach ($c in @($per.conv.Values)) {
         if ($app -and @($c.apps) -notcontains $app) { continue }
-        $hk = if ($c.h) { [string]$c.h } else { [string]$c.ip }
+        # Días guardados antes de 10v pueden traer la fila «(otras)» con el servidor de su primera conversación.
+        $hk = if ($c.h -and $c.ip -ne '(otras)') { [string]$c.h } else { [string]$c.ip }
         $z = $info[$hk]; if (-not $z) { $z = @{ n = 0; pts = New-Object Collections.ArrayList; ps = New-Object Collections.ArrayList }; $info[$hk] = $z }
         $z.n += [int]$c.n
         $pp = "$($c.pt)"; if ($pp -and -not $z.pts.Contains($pp) -and $z.pts.Count -lt 6) { [void]$z.pts.Add($pp) }
@@ -1956,7 +1962,8 @@ $LectorUsoWindows = {
                 $a = [DateTimeOffset][datetime]::ParseExact($b.desde, 'yyyy-MM-ddTHH:mm:ss', $ci); $z = [DateTimeOffset][datetime]::ParseExact($b.hasta, 'yyyy-MM-ddTHH:mm:ss', $ci)
                 foreach ($p in $perfiles) {
                     $t = $aTarea.Invoke($null, @($p.GetAttributedNetworkUsageAsync($a, $z, $estados)))
-                    if (-not $t.Wait(30000)) { continue }
+                    # Sin respuesta queda como error (se vuelve a pedir), no como «listo» con 0 B para siempre.
+                    if (-not $t.Wait(30000)) { $e = 'Windows no respondió a tiempo con su registro de uso de datos.'; break }
                     foreach ($u in $t.Result) {
                         $id = [string]$u.AttributionId
                         $n = if ($id -match '\\([^\\]+\.exe)$') { $Matches[1] } elseif ($u.AttributionName) { [string]$u.AttributionName } else { $id }
@@ -1964,7 +1971,7 @@ $LectorUsoWindows = {
                         $v[0] += [double]$u.BytesReceived; $v[1] += [double]$u.BytesSent; $total += [double]$u.BytesReceived + [double]$u.BytesSent
                     }
                 }
-            } catch { $e = $_.Exception.Message }
+            } catch { $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; $e = $x.Message }   # el de afuera solo dice «uno o varios errores»
         }
         # Se guardan las 12 aplicaciones mayores; el resto, junto.
         $top = @{}; $resto = @(0.0, 0.0); $i = 0
@@ -2047,6 +2054,8 @@ function Medir-SinTunel {
         }
     }
     $T.contPor = $cont; $T.contT = $ahora
+    # Igual que Medir: sin túnel también se guarda el día cada 90 s (si no, un corte de luz perdía horas de consumo).
+    if ($ahora -ge $T.guardar) { Guardar-Dia; $T.guardar = $ahora.AddSeconds(90) }
 }
 function Interfaces-Red { return [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() }
 
@@ -2896,6 +2905,9 @@ function Paso {
             # Si el canal con el celular se perdió y hay un Wi-Fi o cable con internet, a los 10 s el PC deja de retener el
             # tráfico y usa esa red (con el monitoreo, si está encendido) mientras vuelve el celular; al volver, «canal»
             # rehace el túnel del celular.
+            # Mientras tanto el monitoreo se vigila igual que con los datos apagados (cambio de red, caída, ajustes que lo
+            # cerraron con Reaplicar); si no, un bloqueo nuevo dejaba el túnel cerrado hasta que volviera el celular.
+            if ($Proc.modo -ne 'celular') { Monitor }
             if ($S.fase -eq 'reconectando' -and $Proc.modo -eq 'celular' -and ((Get-Date) - $S.cambio).TotalSeconds -ge 10) {
                 $alt = Red-Alterna
                 if ($alt) {
@@ -2942,7 +2954,8 @@ function Paso {
             } else { Abrir-Canal }
         }
         'copiando' {
-            if (-not $Proc.push.HasExited) { return }
+            # Un USB trabado a mitad de la copia dejaba esta fase para siempre (con el tráfico retenido).
+            if (-not $Proc.push.HasExited) { if (((Get-Date) - $S.cambio).TotalSeconds -gt 120) { throw 'La copia del motor al celular no terminó en 2 minutos: revisa el cable.' }; return }
             if ($Proc.push.ExitCode -ne 0) { throw "No se pudo copiar el motor al celular. $(Ultimas 'copia-errores.log')" }
             $Proc.push = $null
             Abrir-Canal
@@ -2973,6 +2986,7 @@ function Paso {
 
 function Conectado {
     Tun-Funciona
+    $S.erroresSeguidos = 0
     if (-not $S.desde) { $S.desde = Get-Date; $CelApps.base = $null; $CelApps.lista = @(); $CelApps.nombres = $null; $CelApps.t = ''; $CelApps.error = '' }
     $CelApps.serial = [string]$S.serial; $CelApps.activo = $true
     try { Guardar-IdentidadAdb } catch { }
@@ -3044,6 +3058,14 @@ function Error-Fase([string]$msg) {
     # Solo se reinicia el lado del celular: el monitoreo sigue, y con los datos del celular el tráfico queda retenido.
     Evento 'error' $msg
     Detener-LadoCelular
+    # Si el error se repite y hay un Wi-Fi o cable con internet, el PC lo usa mientras tanto (como en «reconectando»): el
+    # ciclo error → reintento nunca pasa 10 s en «reconectando» y, sin esto, el PC se quedaba sin red. «canal» rehace el
+    # túnel del celular cuando vuelva a funcionar.
+    $S.erroresSeguidos = [int]$S.erroresSeguidos + 1
+    if ($S.erroresSeguidos -ge 2 -and $Proc.modo -eq 'celular') {
+        $alt = Red-Alterna
+        if ($alt) { Evento 'aviso' "El celular sigue fallando: mientras tanto, el PC usa $($alt.tipo) $($alt.red)"; Detener-PC; $E.monitorEspera = [datetime]::MinValue }
+    }
     Fase 'error' $msg
     $S.reintento = (Get-Date).AddSeconds(6)
     if ($msg -eq $E.tunMsg -and $E.bloqueoTun -gt $S.reintento) { $S.reintento = $E.bloqueoTun }

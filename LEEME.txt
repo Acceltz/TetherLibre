@@ -283,7 +283,8 @@ Dos redes    Con los datos del celular y además un Wi-Fi o cable con internet,
               tienen tope, salvo que pongas uno en Ajustes.
 Celular que  Si se pierde el canal con el celular y hay un Wi-Fi o cable con
 se desconecta internet, a los 10 s el PC usa esa red mientras el celular vuelve
-              y regresa solo a los datos del celular al reconectarse.
+              y regresa solo a los datos del celular al reconectarse. Lo mismo
+              si la conexión con el celular falla dos veces seguidas.
 Medir         En Panel > Medir velocidad se mide la bajada y la subida de una
 velocidad     red sola (el Wi-Fi o cable, el celular o la que usa el PC) contra
               speed.cloudflare.com, en unos 15 s. La del Wi-Fi queda guardada

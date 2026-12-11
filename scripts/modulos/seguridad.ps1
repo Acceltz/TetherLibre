@@ -18,6 +18,22 @@ function Revisor-Seguridad {
     )
     # Redes (CIDR) agrupadas por el primer número de la IP, para comparar rápido.
     function Num-Revisor([string]$ip) { $b = ([Net.IPAddress]$ip).GetAddressBytes(); return [long]$b[0] * 16777216 + [long]$b[1] * 65536 + [long]$b[2] * 256 + [long]$b[3] }
+    # Pasa las líneas de una lista a las tablas y dice cuántas entradas válidas tenía.
+    function Leer-Lista([string[]]$lineas, $f, $malIp, $malDom, $malRed) {
+        $n = 0
+        foreach ($l in $lineas) {
+            $l = $l.Trim(); if (-not $l -or $l.StartsWith('#')) { continue }
+            if ($f.tipo -eq 'ip') { if ($l -match '^(\d{1,3}(\.\d{1,3}){3})') { $malIp[$Matches[1]] = $f.nombre; $n++ } }
+            elseif ($f.tipo -eq 'red') {
+                if ($l -notmatch '(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})' -or [int]$Matches[2] -lt 8 -or [int]$Matches[2] -gt 32) { continue }
+                $tam = [long][math]::Pow(2, 32 - [int]$Matches[2]); $ini = [long]([math]::Floor((Num-Revisor $Matches[1]) / $tam) * $tam)
+                $o = [int][math]::Floor($ini / 16777216); if (-not $malRed[$o]) { $malRed[$o] = New-Object Collections.ArrayList }
+                [void]$malRed[$o].Add(@($ini, ($ini + $tam - 1), $f.nombre)); $n++
+            }
+            elseif ($l -match '^(?:(?:0\.0\.0\.0|127\.0\.0\.1)\s+)?([A-Za-z0-9._-]+\.[A-Za-z]{2,})$') { $d = $Matches[1].ToLower(); if ($d -notin @('localhost', 'localhost.localdomain')) { $malDom[$d] = $f.nombre; $n++ } }
+        }
+        return $n
+    }
     $malIp = @{}; $malDom = @{}; $malRed = @{}; $listas = New-Object Collections.ArrayList
     foreach ($f in $fuentes) {
         if ($Hilos.parar) { return }
@@ -27,24 +43,22 @@ function Revisor-Seguridad {
             try {
                 $q = [Net.HttpWebRequest]::Create($f.url); $q.Timeout = 30000; $q.ReadWriteTimeout = 30000; $q.UserAgent = 'TetherLibre'
                 $q.AutomaticDecompression = [Net.DecompressionMethods]'GZip, Deflate'
-                $rp = $q.GetResponse(); try { $sr = New-Object IO.StreamReader($rp.GetResponseStream()); $txt = $sr.ReadToEnd() } finally { $rp.Close() }
-                if ($txt.Length -gt 20) { [IO.File]::WriteAllText("$ruta.tmp", $txt, $utf8); Move-Item -LiteralPath "$ruta.tmp" -Destination $ruta -Force }
+                # Hasta 64 MB (la más grande ronda unos pocos MB): una respuesta enorme no llena la memoria del motor.
+                $tope = 64MB; $rp = $q.GetResponse()
+                try {
+                    if ($rp.ContentLength -gt $tope) { throw 'La lista pesa más de 64 MB: se usa la copia anterior.' }
+                    $sr = New-Object IO.StreamReader($rp.GetResponseStream()); $sb = New-Object Text.StringBuilder; $buf = New-Object char[] 65536
+                    while (($r = $sr.Read($buf, 0, $buf.Length)) -gt 0) { [void]$sb.Append($buf, 0, $r); if ($sb.Length -gt $tope) { throw 'La lista pesa más de 64 MB: se usa la copia anterior.' } }
+                    $txt = $sb.ToString()
+                } catch { try { $q.Abort() } catch { }; throw }   # cortada a medias: la conexión no se reusa con el resto adentro
+                finally { $rp.Close() }
+                # Una página de error o un formato nuevo no reemplaza la copia buena: solo se guarda si trae entradas válidas.
+                if ((Leer-Lista ($txt -split "`r?`n") $f @{} @{} @{}) -gt 0) { [IO.File]::WriteAllText("$ruta.tmp", $txt, $utf8); Move-Item -LiteralPath "$ruta.tmp" -Destination $ruta -Force }
+                else { $err = 'La lista bajada no trae entradas válidas: se usa la copia anterior.' }
             } catch { $err = $_.Exception.Message }
         }
         $n = 0
-        if (Test-Path $ruta) {
-            foreach ($l in [IO.File]::ReadAllLines($ruta)) {
-                $l = $l.Trim(); if (-not $l -or $l.StartsWith('#')) { continue }
-                if ($f.tipo -eq 'ip') { if ($l -match '^(\d{1,3}(\.\d{1,3}){3})') { $malIp[$Matches[1]] = $f.nombre; $n++ } }
-                elseif ($f.tipo -eq 'red') {
-                    if ($l -notmatch '(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})' -or [int]$Matches[2] -lt 8 -or [int]$Matches[2] -gt 32) { continue }
-                    $tam = [long][math]::Pow(2, 32 - [int]$Matches[2]); $ini = [long]([math]::Floor((Num-Revisor $Matches[1]) / $tam) * $tam)
-                    $o = [int][math]::Floor($ini / 16777216); if (-not $malRed[$o]) { $malRed[$o] = New-Object Collections.ArrayList }
-                    [void]$malRed[$o].Add(@($ini, ($ini + $tam - 1), $f.nombre)); $n++
-                }
-                elseif ($l -match '^(?:(?:0\.0\.0\.0|127\.0\.0\.1)\s+)?([A-Za-z0-9._-]+\.[A-Za-z]{2,})$') { $d = $Matches[1].ToLower(); if ($d -notin @('localhost', 'localhost.localdomain')) { $malDom[$d] = $f.nombre; $n++ } }
-            }
-        }
+        if (Test-Path $ruta) { $n = Leer-Lista ([IO.File]::ReadAllLines($ruta)) $f $malIp $malDom $malRed }
         $fecha = if (Test-Path $ruta) { (Get-Item $ruta).LastWriteTime.ToString('yyyy-MM-dd HH:mm') } else { '' }
         [void]$listas.Add([ordered]@{ nombre = $f.nombre; entradas = $n; actualizada = $fecha; error = $err })
     }

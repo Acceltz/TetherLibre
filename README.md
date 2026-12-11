@@ -36,7 +36,7 @@ El programa (`scripts/`, `ui/`, `bin/` y `LEEME.txt`) está en la raíz con la m
 | `herramientas/` | `armar_manifiesto.py`, `construir_css.py` y `generar_mapa.py`. |
 | `instalador/` | Instalador NSIS (`TetherLibre.nsi`). |
 | `reparar/` | Arreglo para cuando TetherLibre no abre: guarda los registros, prueba el motor e instala la versión nueva. |
-| `prueba/` | Pruebas del motor (pwsh 7 en Linux; `arreglos_10u_t.ps1` corre en Windows con PowerShell 5.1). `bateria.sh` las corre todas. |
+| `prueba/` | Pruebas del motor (pwsh 7 en Linux; `arreglos_10u_t.ps1` y `arreglos_10v_t.ps1` corren en Windows con PowerShell 5.1). `bateria.sh` las corre todas. |
 | `prueba-ui/` | Pruebas del panel con Playwright y un servidor simulado (las capturas que generan no van en git). |
 | `instaladores/` | Instaladores ya hechos. No va en git. |
 
@@ -60,6 +60,7 @@ El programa (`scripts/`, `ui/`, `bin/` y `LEEME.txt`) está en la raíz con la m
 - **Windows, sin preparar nada:**
   ```
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File prueba\arreglos_10u_t.ps1 -Codigo .
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File prueba\arreglos_10v_t.ps1 -Codigo .
   ```
   Debe terminar en `FALLAS: 0`.
 - **Batería completa (Linux):** pwsh 7.4, sing-box para Linux y Playwright; los pasos y la lista de pruebas están en la sección «Probar» de [CLAUDE.md](CLAUDE.md). `prueba/bateria.sh` las corre todas.

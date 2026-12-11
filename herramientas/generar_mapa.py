@@ -22,5 +22,5 @@ for f in d['features']:
             out.append('M' + ' '.join(fmt(x) + ' ' + fmt(y) for x, y in pts) + 'Z')
     paths[c] = paths.get(c, '') + ''.join(out)
 js = 'const MAPA = ' + json.dumps({'w': W, 'h': H, 'p': paths}, separators=(',', ':'), ensure_ascii=True) + ';'
-open(sys.argv[2], 'w', encoding='utf-8').write(js)
+open(sys.argv[2], 'w', encoding='utf-8', newline='\n').write(js)
 print(len(paths), 'países', len(js) // 1024, 'KB', 'alto', H)
