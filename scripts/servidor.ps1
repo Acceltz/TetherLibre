@@ -32,7 +32,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.04.1'
-$RevServidor = '10t'
+$RevServidor = '10u'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -181,6 +181,13 @@ function Escribir-Texto([string]$ruta, [string]$texto) {
 function Leer-Json([string]$ruta) {
     if (-not (Test-Path $ruta)) { return $null }
     try { return ([IO.File]::ReadAllText($ruta, $Utf8) | ConvertFrom-Json) } catch { return $null }
+}
+
+function Apartar-Ilegible([string]$ruta) {
+    # Un archivo de datos que existe pero no se puede leer (p. ej. corte de luz a media escritura) se deja aparte, nunca se pisa.
+    $otro = Join-Path (Split-Path -Parent $ruta) ([IO.Path]::GetFileNameWithoutExtension($ruta) + ".no-legible-$((Get-Date).ToString('HHmmss')).txt")
+    try { Move-Item -LiteralPath $ruta -Destination $otro -Force; Evento 'aviso' "$(Split-Path -Leaf $ruta) no se pudo leer: quedó aparte como $(Split-Path -Leaf $otro)." }
+    catch { Evento 'error' "$(Split-Path -Leaf $ruta) no se pudo leer ni apartar: $($_.Exception.Message)" }
 }
 
 function A-Tabla($o) {
@@ -377,20 +384,31 @@ function En-OneDrive([string]$ruta) {
     return ($ruta -match '\\OneDrive( - [^\\]+)?\\')
 }
 
-function Aplicar-Permisos([string]$dir, [bool]$lecturaUsuarios) {
+function Aplicar-Permisos([string]$dir, [bool]$lecturaUsuarios, [string[]]$sinRecorrer = @()) {
     # Carpeta protegida: dueño Administradores; control total para Administradores y SYSTEM; lectura opcional para Usuarios.
     # Las subcarpetas y archivos vuelven a heredar de ella.
+    # $sinRecorrer: subcarpetas que el usuario puede escribir (actualizacion). icacls /T sigue los enlaces, y entre la
+    # revisión de enlaces y este paso alguien podría meter uno ahí y llevar los permisos a otra carpeta: a esas se les
+    # cambian los permisos solo a ellas, sin entrar.
     $adm = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
     $sys = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
     $usr = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'
     $hereda = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-    & icacls.exe $dir /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+    $hijos = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
+    $recorrer = @($hijos | Where-Object { $sinRecorrer -notcontains $_.Name } | ForEach-Object { $_.FullName })
+    $aparte = @($hijos | Where-Object { $sinRecorrer -contains $_.Name } | ForEach-Object { $_.FullName })
+    & icacls.exe $dir /setowner '*S-1-5-32-544' /C /Q | Out-Null
+    foreach ($h in $recorrer) { & icacls.exe $h /setowner '*S-1-5-32-544' /T /C /Q | Out-Null }
+    # Quien puede escribir en ella también podría volverla un enlace: en ese caso no se toca.
+    $aparte = @($aparte | Where-Object { -not ((Get-Item -LiteralPath $_ -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) })
+    foreach ($h in $aparte) { & icacls.exe $h /setowner '*S-1-5-32-544' /C /Q | Out-Null }
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
     foreach ($sid in @($adm, $sys)) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', $hereda, 'None', 'Allow'))) }
     if ($lecturaUsuarios) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($usr, 'ReadAndExecute', $hereda, 'None', 'Allow'))) }
     [IO.Directory]::SetAccessControl($dir, $acl)
-    & icacls.exe (Join-Path $dir '*') /reset /T /C /Q | Out-Null
+    foreach ($h in $recorrer) { & icacls.exe $h /reset /T /C /Q | Out-Null }
+    foreach ($h in $aparte) { & icacls.exe $h /reset /C /Q | Out-Null }
 }
 
 function Se-Puede-Escribir([string]$dir) {
@@ -436,7 +454,7 @@ function Proteger-Carpetas {
         Evento 'seguridad' "No se blinda $Raiz porque tiene archivos que no son de TetherLibre: ponlo en una carpeta propia, por ejemplo C:\TetherLibre."
         return
     }
-    try { Aplicar-Permisos $Raiz $true } catch { }
+    try { Aplicar-Permisos $Raiz $true @('actualizacion') } catch { }
     # Lo anterior deja todo heredando lectura para Usuarios: los datos vuelven a ser solo de administradores.
     try { Aplicar-Permisos $DirPrograma $false } catch { }
     $Seg.carpeta = if ((Revisar-Carpeta) -and (Se-Puede-Escribir $Raiz)) { 'blindada' } else { 'con permisos de escritura ajenos' }
@@ -1123,8 +1141,13 @@ function Asegurar-Dia {
         try { $Resumen[[string]$Datos.dia.fecha] = Resumir-Dia $Datos.dia; Guardar-Resumen } catch { }
         $Historial.fechasT = [datetime]::MinValue
     }
-    $d = A-Tabla (Leer-Json (Archivo-Dia $hoy))
-    if ($d -isnot [hashtable]) { $d = @{} }
+    $ruta = Archivo-Dia $hoy
+    $d = A-Tabla (Leer-Json $ruta)
+    if ($d -isnot [hashtable]) {
+        # Leer-Json no distingue «no existe» de «dañado»: uno dañado se aparta, si no Guardar-Dia lo pisaría vacío.
+        if (Test-Path -LiteralPath $ruta) { Apartar-Ilegible $ruta }
+        $d = @{}
+    }
     Normalizar-Dia $d
     $d.fecha = $hoy
     $Datos.dia = $d
@@ -1661,6 +1684,26 @@ function Ruta-App([string]$app, [string]$ruta) {
     return $null
 }
 function Protegido([string]$app) { return ($Protegidos -contains (($app -replace '(?i)\.exe$', '').ToLower())) }
+function Proceso-DelUsuario([int]$id) {
+    # El motor es administrador y cualquier programa de esta cuenta puede leer la clave de sesión: «Cerrar» solo alcanza lo
+    # que el usuario podría cerrar sin TetherLibre (procesos de su cuenta sin permisos de administrador).
+    Add-Type -Namespace TetherLibreProc -Name Token -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)] public static extern System.IntPtr OpenProcess(uint acceso, bool hereda, int id);
+[DllImport("advapi32.dll", SetLastError = true)] public static extern bool OpenProcessToken(System.IntPtr proceso, uint acceso, out System.IntPtr token);
+[DllImport("advapi32.dll", SetLastError = true)] public static extern bool GetTokenInformation(System.IntPtr token, int clase, out int valor, int largo, out int devuelto);
+[DllImport("kernel32.dll")] public static extern bool CloseHandle(System.IntPtr h);
+'@
+    $p = [TetherLibreProc.Token]::OpenProcess(0x1000, $false, $id)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if ($p -eq [IntPtr]::Zero) { return $false }
+    $t = [IntPtr]::Zero
+    try {
+        if (-not [TetherLibreProc.Token]::OpenProcessToken($p, 0x8, [ref]$t)) { return $false }   # TOKEN_QUERY
+        $elevado = 0; $n = 0
+        if (-not [TetherLibreProc.Token]::GetTokenInformation($t, 20, [ref]$elevado, 4, [ref]$n) -or $elevado -ne 0) { return $false }   # TokenElevation
+        $quien = New-Object Security.Principal.WindowsIdentity $t
+        try { return $quien.User.Value -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } finally { $quien.Dispose() }
+    } catch { return $false } finally { if ($t -ne [IntPtr]::Zero) { [void][TetherLibreProc.Token]::CloseHandle($t) }; [void][TetherLibreProc.Token]::CloseHandle($p) }
+}
 function Reglas-Firewall {
     $l = New-Object Collections.ArrayList
     try {
@@ -1769,10 +1812,13 @@ function Accion($c) {
         'terminar' {
             $n = $app -replace '(?i)\.exe$', ''
             if (-not $n -or (Protegido $n)) { throw 'Ese programa es parte de Windows o de TetherLibre: no se cierra desde aquí.' }
-            $ps = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
-            if (-not $ps.Count) { throw "$app no está abierto." }
+            $todos = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
+            if (-not $todos.Count) { throw "$app no está abierto." }
+            $ps = @($todos | Where-Object { Proceso-DelUsuario $_.Id })
+            if (-not $ps.Count) { throw "$app corre como administrador o con otra cuenta de Windows: TetherLibre no lo cierra. Ciérralo desde el Administrador de tareas." }
             $ps | Stop-Process -Force -ErrorAction SilentlyContinue
-            Evento 'info' "$app cerrado desde TetherLibre ($($ps.Count) procesos)"
+            $resto = $todos.Count - $ps.Count
+            Evento 'info' "$app cerrado desde TetherLibre ($($ps.Count) procesos$(if ($resto) { "; $resto de administrador u otra cuenta quedaron abiertos" }))"
             return @{ ok = $true; procesos = $ps.Count }
         }
         'ubicacion' {
@@ -1857,7 +1903,8 @@ function Programas-Torrent {
 # Configuración › Uso de datos; Windows lo guarda por horas).
 function Fecha-T($t) { return [datetime]::ParseExact((Texto-T $t), 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) }
 function Cargar-Actividad {
-    $x = A-Tabla (Leer-Json $ArchActividad); if ($x -isnot [hashtable]) { return }
+    $x = A-Tabla (Leer-Json $ArchActividad)
+    if ($x -isnot [hashtable]) { if (Test-Path -LiteralPath $ArchActividad) { Apartar-Ilegible $ArchActividad }; return }
     foreach ($t in @($x.tramos)) { if ($t -is [hashtable] -and $t.desde -and $t.hasta) { [void]$Actividad.tramos.Add(@{ desde = (Texto-T $t.desde); hasta = (Texto-T $t.hasta) }) } }
     foreach ($b in @($x.brechas)) {
         if ($b -isnot [hashtable] -or -not $b.desde -or -not $b.hasta) { continue }
@@ -1974,27 +2021,32 @@ function Medir-SinTunel {
     # Sin sing-box (p. ej. Windows no deja abrir el adaptador): el total de la red con los contadores de Windows de las
     # interfaces con puerta de enlace (la red que da internet), una vez por segundo. Sin detalle por aplicación: se anota
     # como «Sin detalle (sin túnel)» para que los totales de la sesión y del día sigan.
-    if ($E.medicion -ne 'contadores') { $E.serie.Clear(); $E.serieApps.Clear(); $E.medicion = 'contadores'; $T.contU = $null; $T.contT = $null }
-    if (-not $Ajustes.monitoreo) { $T.contU = $null; return }
+    if ($E.medicion -ne 'contadores') { $E.serie.Clear(); $E.serieApps.Clear(); $E.medicion = 'contadores'; $T.contPor = $null; $T.contT = $null }
+    if (-not $Ajustes.monitoreo) { $T.contPor = $null; return }
     $ahora = Get-Date
     if ($T.contT -and ($ahora - $T.contT).TotalMilliseconds -lt 900) { return }
-    $u = 0.0; $d = 0.0
+    # Cada tarjeta por separado: solo cuenta lo que creció una que ya estaba en la medición anterior. Una que vuelve (un
+    # Wi-Fi que se cayó) o se conecta trae su contador desde que se prendió el PC, y sumado de golpe serían gigas falsos.
+    $du = 0.0; $dd = 0.0; $hubo = $false; $cont = @{}
     foreach ($n in @(Interfaces-Red)) {
         try {
             if ([string]$n.OperationalStatus -ne 'Up' -or @('Loopback', 'Tunnel') -contains [string]$n.NetworkInterfaceType -or $n.Name -like 'TetherLibre*') { continue }
             $ip = $n.GetIPProperties(); if (-not @($ip.GatewayAddresses | Where-Object { $_.Address -and -not $_.Address.Equals([Net.IPAddress]::Any) -and -not $_.Address.Equals([Net.IPAddress]::IPv6Any) }).Count) { continue }
-            $s = $n.GetIPStatistics(); $u += [double]$s.BytesSent; $d += [double]$s.BytesReceived
+            $s = $n.GetIPStatistics(); $k = "$($n.Id)|$($n.Name)"; $tx = [double]$s.BytesSent; $rx = [double]$s.BytesReceived
+            $cont[$k] = @($tx, $rx)
+            $a = if ($T.contPor) { $T.contPor[$k] } else { $null }
+            if ($a -and $tx -ge $a[0] -and $rx -ge $a[1]) { $du += $tx - $a[0]; $dd += $rx - $a[1]; $hubo = $true }
         } catch { }
     }
-    if ($null -ne $T.contU -and $u -ge $T.contU -and $d -ge $T.contD) {
-        $du = $u - $T.contU; $dd = $d - $T.contD; $dt = [math]::Max(0.2, ($ahora - $T.contT).TotalSeconds)
+    if ($hubo) {
+        $dt = [math]::Max(0.2, ($ahora - $T.contT).TotalSeconds)
         [void]$E.serie.Add(@{ u = [math]::Round($du / $dt); d = [math]::Round($dd / $dt) }); while ($E.serie.Count -gt 180) { $E.serie.RemoveAt(0) }
         if ($du -gt 0 -or $dd -gt 0) {
             Asegurar-Dia; $T.sesU += $du; $T.sesD += $dd
             [void](Sumar $Datos.sesion 'Sin detalle (sin túnel)' $du $dd); [void](Sumar $Datos.dia.apps 'Sin detalle (sin túnel)' $du $dd)
         }
     }
-    $T.contU = $u; $T.contD = $d; $T.contT = $ahora
+    $T.contPor = $cont; $T.contT = $ahora
 }
 function Interfaces-Red { return [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() }
 
@@ -2814,6 +2866,11 @@ function Paso {
     if ($E.redAppsPend -and -not $Prio.partidaDesde -and $S.fase -eq 'conectado') { $E.redAppsPend = $false; Reaplicar }
     if (-not $S.quiere) {
         if ($S.fase -ne 'detenido' -and $S.fase -ne 'error') { Detener-Todo; Fase 'detenido' 'Datos del celular apagados'; Evento 'info' 'Datos del celular apagados' }
+        elseif ($S.fase -eq 'error' -and $Proc.modo -eq 'celular') {
+            # Error-Fase deja vivo el túnel del celular (retiene el tráfico para reintentar): al apagar los datos se cierra,
+            # si no, todo seguiría yendo a un canal muerto.
+            Detener-PC; Fase 'detenido' 'Datos del celular apagados'; Evento 'info' 'Datos del celular apagados'
+        }
         elseif ($S.fase -eq 'error' -and $S.mensaje -eq $E.tunMsg) { Fase 'detenido' 'Datos del celular apagados' }
         Monitor
         return
@@ -3215,6 +3272,8 @@ function Preparar-Actualizacion {
     [void][IO.Directory]::CreateDirectory($DirActualizacion)
     foreach ($sub in @('scripts', 'ui')) { [void][IO.Directory]::CreateDirectory((Join-Path $DirActualizacion $sub)) }
     if ($Seg.carpeta -ne 'blindada') { return }
+    # El usuario puede escribir en «actualizacion» y volverla un enlace: el permiso iría a la carpeta de destino.
+    if ((Get-Item -LiteralPath $DirActualizacion -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { Evento 'seguridad' "$DirActualizacion es un enlace: no se le dan permisos."; return }
     $yo = [Security.Principal.WindowsIdentity]::GetCurrent().User
     $acl = [IO.Directory]::GetAccessControl($DirActualizacion)
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($yo, 'Modify', [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit', 'None', 'Allow')))
@@ -3684,9 +3743,17 @@ trap { Anotar-Arranque ("Error que cerró el motor: " + $_.Exception.Message + '
 Anotar-Arranque "Motor $RevServidor ($VersionApp), PID $PID, PowerShell $($PSVersionTable.PSVersion)"
 # Hasta la 10s los datos estaban en C:\ProgramData\TetherLibre: se mueven (no se copian) a datos-programa, sin pisar lo
 # que ya esté aquí. robocopy quita la carpeta vieja cuando queda vacía.
+# Cualquier usuario puede crear carpetas en ProgramData: solo se mueve la que creó el motor (dueño Administradores o
+# SYSTEM, sin ser un enlace), y robocopy no sigue enlaces de adentro (/XJ). Si no, otro programa podría hacer que el motor
+# moviera o borrara archivos protegidos, o metiera los suyos en datos-programa.
 if (Test-Path -LiteralPath $DirAntiguo) {
-    & robocopy.exe $DirAntiguo $DirPrograma /E /MOVE /XO /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    Anotar-Arranque "Datos de $DirAntiguo movidos a $DirPrograma (robocopy $LASTEXITCODE$(if (Test-Path -LiteralPath $DirAntiguo) { '; la carpeta vieja no quedó vacía' }))"
+    $duenoAntiguo = try { (Get-Acl -LiteralPath $DirAntiguo).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { '' }
+    if (((Get-Item -LiteralPath $DirAntiguo -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('S-1-5-32-544', 'S-1-5-18') -notcontains $duenoAntiguo) {
+        Anotar-Arranque "No se movió ${DirAntiguo}: es un enlace o no la creó TetherLibre (dueño $duenoAntiguo)."
+    } else {
+        & robocopy.exe $DirAntiguo $DirPrograma /E /MOVE /XO /XJ /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        Anotar-Arranque "Datos de $DirAntiguo movidos a $DirPrograma (robocopy $LASTEXITCODE$(if (Test-Path -LiteralPath $DirAntiguo) { '; la carpeta vieja no quedó vacía' }))"
+    }
 }
 try { Cargar-Registro } catch { Anotar-Arranque "Registro anterior no se pudo leer: $($_.Exception.Message)" }
 # Se escucha apenas arranca: las consultas de la ventana esperan en cola mientras el motor termina de prepararse. Si el motor

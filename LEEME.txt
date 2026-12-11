@@ -197,7 +197,9 @@ Acciones:
     ver la IP en AbuseIPDB o ipinfo, o el dominio en VirusTotal.
   - Puerto abierto: cerrarlo para conexiones que llegan desde la red (regla del
     cortafuegos) o abrir el ajuste de Windows que lo controla.
-Los programas de Windows y de TetherLibre no se pueden bloquear ni cerrar.
+Los programas de Windows y de TetherLibre no se pueden bloquear ni cerrar. Cerrar solo
+alcanza los programas abiertos con tu cuenta sin permisos de administrador; los demás se
+cierran desde el Administrador de tareas.
 Todas las reglas se ven y se quitan en Seguridad > Reglas y bloqueos. Pedir dos
 veces la misma regla no la repite; mientras una acción se aplica, el panel lo
 dice y no deja lanzarla de nuevo.

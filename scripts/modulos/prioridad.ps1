@@ -199,9 +199,10 @@ function Ajustar-Limite {
                 Evento 'info' "Cola de $([math]::Round([double]$q.cola)) ms (umbral $([math]::Round($q.umbral)) ms$(if ($q.perdidas -ge 2) { ", $($q.perdidas) paquetes perdidos" })): las demás apps bajan de $antes a $(Texto-Vel $Prio.limD)/$(Texto-Vel $Prio.limU)$(if ($top.Count) { '. Usando la red: ' + ($top -join ', ') })"
             }
         } elseif (-not $alta -and ($ahora - $Prio.cambioT).TotalSeconds -ge 3) {
-            # Cola normal: se suelta un 8 % cada 3 s hasta el techo.
-            if ($Prio.limD -gt 0 -and ($techo.d -le 0 -or $Prio.limD -lt $techo.d)) { $Prio.limD = $(if ($techo.d -gt 0) { [math]::Min($techo.d, 1.08 * $Prio.limD) } else { 1.08 * $Prio.limD }); $Prio.cambioT = $ahora }
-            if ($Prio.limU -gt 0 -and ($techo.u -le 0 -or $Prio.limU -lt $techo.u)) { $Prio.limU = $(if ($techo.u -gt 0) { [math]::Min($techo.u, 1.08 * $Prio.limU) } else { 1.08 * $Prio.limU }); $Prio.cambioT = $ahora }
+            # Cola normal: se suelta un 8 % cada 3 s hasta el techo. Sin techo (línea sin medir), un límite que ya pasa de 4 veces
+            # lo que se usa vuelve a «libre»: si no, crecería sin fin, dejaría de frenar y acabaría desbordando el regulador.
+            if ($Prio.limD -gt 0 -and ($techo.d -le 0 -or $Prio.limD -lt $techo.d)) { $Prio.limD = $(if ($techo.d -gt 0) { [math]::Min($techo.d, 1.08 * $Prio.limD) } elseif ($Prio.limD -gt 4 * [math]::Max([double]$Prio.usoD, [double]$pz.d)) { 0 } else { 1.08 * $Prio.limD }); $Prio.cambioT = $ahora }
+            if ($Prio.limU -gt 0 -and ($techo.u -le 0 -or $Prio.limU -lt $techo.u)) { $Prio.limU = $(if ($techo.u -gt 0) { [math]::Min($techo.u, 1.08 * $Prio.limU) } elseif ($Prio.limU -gt 4 * [math]::Max([double]$Prio.usoU, [double]$pz.u)) { 0 } else { 1.08 * $Prio.limU }); $Prio.cambioT = $ahora }
         }
     }
     # En partida, las descargas por el Wi-Fi nunca pasan del tope de Ajustes, aunque el ping lo permita.
