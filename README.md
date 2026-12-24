@@ -18,7 +18,7 @@ Todo el programa está en español (es-CO), también los comentarios del código
 ```
 
 - **Ventana** (`ventana/TetherLibre.cs`): WinForms + WebView2. Abre el motor con la tarea «TetherLibre Motor» (sin pedir permiso cada vez) o con el aviso de Windows, muestra el panel, el icono junto al reloj y las notificaciones.
-- **Motor** (`scripts/servidor.ps1`): servidor HTTP local con clave de 256 bits, máquina de estados de la conexión con el celular, sing-box, historial, cortafuegos y actualizaciones. Las áreas grandes son módulos en `scripts/modulos/` (prioridad, seguridad, juegos, captura, análisis, mapa, torrents, velocidad, celular, exposición) que se cargan solo si el `manifiesto.json` instalado los lista con su MD5.
+- **Motor** (`scripts/servidor.ps1`): servidor HTTP local con clave de 256 bits, máquina de estados de la conexión con el celular, sing-box, historial, cortafuegos y actualizaciones. Las áreas grandes son módulos en `scripts/modulos/` (prioridad, seguridad, juegos, captura, análisis, mapa, torrents, velocidad, celular, exposición, versión) que se cargan solo si el `manifiesto.json` instalado los lista con su MD5.
 - **Panel** (`ui/`): HTML, JS y CSS sin dependencias externas (CSP `script-src 'self'`). `ui/app.css` se arma con `construir_css.py` desde `fuente-ui/estilo.css`; no se edita a mano.
 - **Binarios incluidos** (no están en el repositorio): sing-box 1.14.7 para Windows y Android, y adb de scrcpy 5.0.1. Sus huellas están en `bin/huellas.json` y se comprueban antes de cada uso.
 
@@ -33,7 +33,7 @@ El programa (`scripts/`, `ui/`, `bin/` y `LEEME.txt`) está en la raíz con la m
 | `bin/` | Solo `huellas.json`; los binarios no van en git. |
 | `ventana/` | La ventana en C# y su ícono. |
 | `fuente-ui/` | La fuente del CSS del panel (`estilo.css`). |
-| `herramientas/` | `armar_manifiesto.py`, `construir_css.py` y `generar_mapa.py`. |
+| `herramientas/` | `armar_manifiesto.py`, `armar_version.py`, `construir_css.py`, `generar_mapa.py` y `revisar_privacidad.py`. |
 | `instalador/` | Instalador NSIS (`TetherLibre.nsi`). |
 | `reparar/` | Arreglo para cuando TetherLibre no abre: guarda los registros, prueba el motor e instala la versión nueva. |
 | `prueba/` | Pruebas del motor (pwsh 7 en Linux; `arreglos_10u_t.ps1` y `arreglos_10v_t.ps1` corren en Windows con PowerShell 5.1). `bateria.sh` las corre todas. |
@@ -68,13 +68,20 @@ El programa (`scripts/`, `ui/`, `bin/` y `LEEME.txt`) está en la raíz con la m
 ## Entregar una versión
 
 1. Cambiar el código y subir `$RevServidor` en `scripts/servidor.ps1` (10u, 10v…). Si cambia la ventana, también `$VersionApp` y la constante del .cs.
-2. Correr las pruebas.
+2. Correr las pruebas y `python3 herramientas/revisar_privacidad.py` (el repositorio es público).
 3. Armar el programa completo, correr `herramientas/armar_manifiesto.py` y copiar a la carpeta `actualizacion\` del programa instalado **solo** los archivos que cambiaron, con su misma ruta, y el `manifiesto.json` de último.
 4. En el panel: «Instalar». Windows muestra la lista de archivos y solo se instala si respondes Sí.
 5. Commit, etiqueta y subida:
    ```
    git commit -am "Entrega 10v" && git tag 10v && git push origin main --tags
    ```
+
+6. Publicarla para que TetherLibre se actualice solo (el panel la ofrece; nada se instala sin aceptar):
+   ```
+   python3 herramientas/armar_version.py <carpeta armada> <carpeta de salida>
+   gh release create 10w TetherLibre-10w.zip --title "TetherLibre 10w" --notes "Qué cambia"
+   ```
+   La carpeta armada lleva `TetherLibre.exe`, `LEEME.txt`, `scripts/`, `ui/` y su `manifiesto.json`.
 
 Cada versión es una etiqueta de git (desde la 9d). No se guardan carpetas ni zips por entrega, y en `actualizacion\` no se deja nada más que lo que se va a instalar.
 
@@ -83,6 +90,8 @@ Cada versión es una etiqueta de git (desde la 9d). No se guardan carpetas ni zi
 - El motor solo escucha en 127.0.0.1 y rechaza peticiones sin la clave de sesión, de otro equipo, de páginas web o con un encabezado Host falso.
 - La carpeta del programa queda «blindada»: solo los administradores la pueden cambiar, salvo `actualizacion\`. Lo que llega por ahí se instala únicamente si coincide con el MD5 del manifiesto y el usuario lo acepta en un cuadro que otro programa no puede pulsar.
 - Cualquier programa de la cuenta del usuario puede leer la clave de sesión y abrir el motor sin aviso de Windows. Por eso el motor no ofrece nada que el usuario no pueda hacer sin permisos de administrador, salvo con confirmación (ver «Frontera de administrador» en [CLAUDE.md](CLAUDE.md)).
+
+- Las versiones nuevas se bajan solo de este repositorio, a una carpeta solo de administradores, y se comprueban con la huella SHA-256 que publica GitHub y con su manifiesto. La consulta no envía datos del PC.
 
 ## Licencias
 

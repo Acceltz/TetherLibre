@@ -630,7 +630,7 @@ function Revisar-Redes {
     $act = $Red2.juego; $otra = if ($act -eq 'wifi') { 'celular' } else { 'wifi' }
     $otraDe = { param($k) if ($k -eq 'wifi') { 'celular' } else { 'wifi' } }
     # Una red con tráfico de más de 20 KB/s en los últimos 10 s no está caída, está ocupada: con una descarga encima las
-    # mediciones fallan por la cola, no por corte.
+    # mediciones fallan por la cola, no por corte (si no, rebotaría entre redes).
     $trafico = { param($k) $n = $E.serieSal.Count
         for ($i = [math]::Max(0, $n - 10); $i -lt $n; $i++) { $y = $E.serieSal[$i][$k]; if ($y -and [double]$y.d -ge 20000) { return $true } }
         return $false }

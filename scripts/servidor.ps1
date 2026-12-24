@@ -26,6 +26,9 @@ $DirUI      = Join-Path $Raiz 'ui'
 $DirPrograma = Join-Path $Raiz 'datos-programa'
 $DirAntiguo = Join-Path $env:ProgramData 'TetherLibre'
 $DirDatos   = Join-Path $DirPrograma 'datos'
+# Versiones publicadas en GitHub (módulo version): de aquí se baja una nueva, a una carpeta solo de administradores.
+$RepoGitHub = 'Acceltz/TetherLibre'
+$DirVersion = Join-Path $DirPrograma 'version-nueva'
 $ArchAnclajeOff = Join-Path $DirDatos 'anclaje-desactivado.txt'
 $DirConsumo = Join-Path $DirDatos 'consumo'
 $DirLog     = Join-Path $DirPrograma 'registros'
@@ -70,6 +73,7 @@ $RedesLan = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16',
 $GrupoTorrent = 'TetherLibre torrents'
 $ArchGeo = Join-Path $DirDatos 'geo\dbip-country-lite.csv.gz'
 $Geo = [hashtable]::Synchronized(@{ hilo = $null; intento = [datetime]::MinValue; error = '' })
+$Novedad = [hashtable]::Synchronized(@{ hilo = $null; estado = ''; x = $null; error = ''; prox = [datetime]::MinValue; t = '' })   # módulo version
 $Actividad = @{ tramos = (New-Object Collections.ArrayList); brechas = (New-Object Collections.ArrayList); nuevo = $true; ultimo = $null; hilo = $null
                 intento = [datetime]::MinValue; res = [hashtable]::Synchronized(@{}) }
 $S    = @{ anclajeT = [datetime]::MinValue; fase = 'detenido'; mensaje = 'Datos del celular apagados'; quiere = $false; serial = $null; arq = $null; cel = @{}
@@ -727,7 +731,7 @@ function Probar-Canal {
 
 # ======================= PC =======================
 function Ajustes-Fabrica {
-    $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; torrentCel = $true
+    $r = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @(); monitoreo = $true; quicTcp = $true; apagarAnclaje = $true; buscarVersion = $true; torrentCel = $true
               dominiosBloq = @(); limiteCel = @{ dia = 0; mes = 0; corte = 1; accion = 'avisar' }; limitesApp = @{}; alertaNueva = $true; torrent = (Torrent-Valido $null)
               prioridad = $true; prioAhorro = $true; prioManual = @{ d = 0; u = 0 }; juegos = @(); noJuegos = @(); capacidad = @{ d = 0; u = 0 }; dosRedes = $true; topeDescargas = 0; topeVer = 2; capVer = 2; capacidadWifi = @{ d = 0; u = 0 }; capWifiRed = @{}; modoRedes = 'rapida'; juegoCelular = $false; redApps = @{} }
     foreach ($mod in @($Modulos.Values)) { if ($mod.fabrica) { foreach ($c in @($mod.fabrica.Keys)) { if (-not $r.ContainsKey($c)) { $r[$c] = $mod.fabrica[$c] } } } }
@@ -744,6 +748,7 @@ function Cargar-Ajustes {
         if ($a.bloqueadas) { $r.bloqueadas = @($a.bloqueadas | Where-Object { Nombre-Valido $_ }) }
         if ($a.ContainsKey('dnsLog')) { $r.dnsLog = [bool]$a.dnsLog }
         if ($a.ContainsKey('apagarAnclaje')) { $r.apagarAnclaje = [bool]$a.apagarAnclaje }
+        if ($a.ContainsKey('buscarVersion')) { $r.buscarVersion = [bool]$a.buscarVersion }
         if ($a.ContainsKey('torrentCel')) { $r.torrentCel = [bool]$a.torrentCel }
         if ($a.dominiosBloq) { $r.dominiosBloq = @($a.dominiosBloq | Where-Object { Dominio-Valido $_ } | Select-Object -First 300) }
         if ($a.limiteCel -is [hashtable]) { $r.limiteCel = Limite-Valido $a.limiteCel }
@@ -3360,12 +3365,22 @@ function Preparar-Actualizacion {
 }
 function Huella-Bytes([byte[]]$b) { $md5 = [Security.Cryptography.MD5]::Create(); try { return [BitConverter]::ToString($md5.ComputeHash($b)).Replace('-', '').ToLower() } finally { $md5.Dispose() } }
 function Huella-Archivo([string]$ruta) { try { return Huella-Bytes ([IO.File]::ReadAllBytes($ruta)) } catch { return '' } }
+function Dir-Pendientes {
+    # Una versión bajada de GitHub se instala desde su carpeta, donde solo escriben los administradores (blindada); lo demás,
+    # desde «actualizacion».
+    if ($Seg.carpeta -eq 'blindada' -and (Test-Path -LiteralPath (Join-Path $DirVersion $ArchManifiesto))) { return $DirVersion }
+    return $DirActualizacion
+}
+function Quitar-VersionBajada {
+    # Sin su manifiesto, lo bajado ya no se ofrece.
+    try { [IO.File]::Delete((Join-Path $DirVersion $ArchManifiesto)) } catch { }
+}
 function Revisar-Pendientes {
     # Lo que falta instalar y la huella que debe tener. Con manifiesto, todo archivo suyo cuyo MD5 instalado no es el pedido
     # debe estar en «actualizacion» con ese MD5; si falta uno o no coincide (p. ej. aún se está copiando), la actualización
     # queda incompleta y no se ofrece. El manifiesto va de último.
     $r = [ordered]@{ lista = (New-Object Collections.ArrayList); error = '' }
-    $rutaM = Join-Path $DirActualizacion $ArchManifiesto
+    $dirP = Dir-Pendientes; $rutaM = Join-Path $dirP $ArchManifiesto
     $meta = [ordered]@{}
     if (Test-Path -LiteralPath $rutaM) {
         # Se lee una sola vez: lo revisado y su huella salen de los mismos bytes. Uno enorme no se lee (se revisa cada 4 s).
@@ -3382,12 +3397,12 @@ function Revisar-Pendientes {
         $meta[$ArchManifiesto] = Huella-Bytes $b
     } else { foreach ($k in $Actualizables) { $meta[$k] = '' } }
     foreach ($rel in @($meta.Keys)) {
-        $n = Join-Path $DirActualizacion (Ruta-Local $rel)
+        $n = Join-Path $dirP (Ruta-Local $rel)
         $instalado = Huella-Cache (Join-Path $Raiz (Ruta-Local $rel)) 'MD5'
         $hay = Test-Path -LiteralPath $n
         if ($meta[$rel]) {
             if ($instalado -eq $meta[$rel]) { continue }
-            if (-not $hay) { $r.error = "falta $rel en la carpeta «actualizacion»."; break }
+            if (-not $hay) { $r.error = "falta $rel en la carpeta «$(Split-Path -Leaf $dirP)»."; break }
             if ((Huella-Cache $n 'MD5') -ne $meta[$rel]) { $r.error = "$rel no es el que pide el manifiesto (si aún se está copiando, espera a que termine)."; break }
         } elseif (-not $hay -or (Huella-Cache $n 'MD5') -eq $instalado) { continue }
         $i = Get-Item -LiteralPath $n
@@ -3415,15 +3430,15 @@ function Pedir-Actualizacion {
     $motor = @($p | Where-Object { $_.archivo -eq 'scripts\servidor.ps1' }).Count -gt 0
     if ($motor -and -not $exe) {
         # Motor y ventana deben tener la misma versión: un motor de otra versión sin su ventana no arrancaría.
-        $v = ''; try { if ([IO.File]::ReadAllText((Join-Path $DirActualizacion (Ruta-Local 'scripts\servidor.ps1'))) -match "\`$VersionApp = '([0-9.]+)'") { $v = $Matches[1] } } catch { }
+        $v = ''; try { if ([IO.File]::ReadAllText((Join-Path (Dir-Pendientes) (Ruta-Local 'scripts\servidor.ps1'))) -match "\`$VersionApp = '([0-9.]+)'") { $v = $Matches[1] } } catch { }
         if ($v -ne $VersionApp) { return "La actualización trae un motor de la versión $v sin su TetherLibre.exe: falta ese archivo." }
     }
     $lista = (@($p | ForEach-Object { "- $($_.archivo)  ($([math]::Max(1.0, [math]::Round($_.bytes / 1024))) KB, $(([string]$_.t).Replace('T', ' ')))" })) -join "`n"
     $conf = [hashtable]::Synchronized(@{ respuesta = $null; huellas = @{} })
-    foreach ($x in $p) { $conf.huellas[$x.archivo] = Huella-Archivo (Join-Path $DirActualizacion (Ruta-Local $x.archivo)) }
+    foreach ($x in $p) { $conf.huellas[$x.archivo] = Huella-Archivo (Join-Path (Dir-Pendientes) (Ruta-Local $x.archivo)) }
     # Se acepta exactamente lo que pide el manifiesto: lo leído ahora debe tener su huella.
     foreach ($x in $p) { if ($x.md5 -and $conf.huellas[$x.archivo] -ne $x.md5) { return "$($x.archivo) cambió mientras se revisaba: vuelve a pulsar Instalar." } }
-    $conf.hilo = Iniciar-Hilo $Confirmar @($conf, "¿Instalar estos archivos nuevos en TetherLibre?`n`n$lista`n`nAcepta solo si tú pediste esta actualización.")
+    $conf.hilo = Iniciar-Hilo $Confirmar @($conf, "¿Instalar estos archivos nuevos en TetherLibre?`n`nOrigen: $(if ((Dir-Pendientes) -eq $DirVersion) { "versión publicada en github.com/$RepoGitHub" } else { 'la carpeta «actualizacion» (no se bajaron de GitHub)' })`n`n$lista`n`nAcepta solo si tú pediste esta actualización.")
     $E.confirmacion = $conf
     Evento 'info' 'Se pidió confirmar una actualización'
     return $null
@@ -3445,9 +3460,9 @@ function Aplicar-Actualizacion($huellas) {
     if ($p.Count -ne $huellas.Count -or @($p | Where-Object { $_.md5 -and $_.md5 -ne $huellas[$_.archivo] }).Count) { return 'Lo que hay para instalar ya no es lo que se aceptó: no se instaló nada.' }
     # Se instala exactamente lo que se aceptó: cada archivo se lee una vez, se compara con lo aceptado y se escribe eso
     # mismo; si uno cambió después del cuadro, no se instala nada.
-    $bytes = @{}
+    $bytes = @{}; $dirP = Dir-Pendientes
     foreach ($x in $p) {
-        $b = $null; try { $b = [IO.File]::ReadAllBytes((Join-Path $DirActualizacion (Ruta-Local $x.archivo))) } catch { }
+        $b = $null; try { $b = [IO.File]::ReadAllBytes((Join-Path $dirP (Ruta-Local $x.archivo))) } catch { }
         if ($null -eq $b -or (Huella-Bytes $b) -ne $huellas[$x.archivo]) { return 'Los archivos cambiaron después de aceptar: no se instaló nada.' }
         $bytes[$x.archivo] = $b
     }
@@ -3475,6 +3490,7 @@ function Aplicar-Actualizacion($huellas) {
     # Quitar o cambiar un módulo en el manifiesto también exige reiniciar el motor (los módulos se cargan al arrancar).
     if ((@(Modulos-Manifiesto | ForEach-Object { "$($_.archivo)=$($_.md5)" }) -join '|') -ne $modulosAntes) { $motor = $true }
     Evento 'info' "Actualización instalada: $(@($p | ForEach-Object { $_.archivo }) -join ', ')"
+    if ($dirP -eq $DirVersion) { Quitar-VersionBajada }
     # Ventana nueva: el panel le pide a la ventana que se vuelva a abrir sola (el motor elevado nunca abre la ventana).
     # Motor nuevo: este motor abre el nuevo con la misma sesión y se cierra, sin volver a pedir permiso de administrador.
     if ($exe) { $E.reabrir = $true }
@@ -3650,6 +3666,7 @@ function Atender($ctx) {
                 # Al apagar el ajuste, Windows vuelve a poder usar el anclaje USB que TetherLibre había desactivado.
                 if (-not $Ajustes.apagarAnclaje) { $E.usbEspera = [datetime]::MinValue }
             }
+            if ($null -ne $cuerpo.buscarVersion) { $Ajustes.buscarVersion = [bool]$cuerpo.buscarVersion }
             if ($null -ne $cuerpo.torrentCel) { $Ajustes.torrentCel = [bool]$cuerpo.torrentCel }
             if ($null -ne $cuerpo.alertaNueva) { $Ajustes.alertaNueva = [bool]$cuerpo.alertaNueva }
             if ($null -ne $cuerpo.prioridad) { $Ajustes.prioridad = [bool]$cuerpo.prioridad; Evento 'info' "Prioridad del juego $(if ($Ajustes.prioridad) { 'activa' } else { 'apagada' })" }

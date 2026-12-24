@@ -344,6 +344,7 @@
   $('actualiza-btn').addEventListener('click', async () => {
     const b = $('actualiza-btn'), accion = b.dataset.accion || 'reiniciar';
     b.disabled = true;
+    if (accion === 'novedad') { await bajarVersion(); b.disabled = false; return; }
     if (accion === 'actualizar') {
       try { await api('actualizar', {}); actualizando = true; clicActualizar = Date.now(); $('actualiza-texto').textContent = 'Confirma la instalación en el cuadro que apareció en la pantalla.'; b.hidden = true; }
       catch (e) { aviso(e.message); }
@@ -360,6 +361,9 @@
     reabriendo = true;
     api('reabrir', {}).catch(() => { }).finally(() => avisarVentana('reabrir'));
   }
+  async function bajarVersion() {
+    try { await api('novedad', { accion: 'instalar' }); refrescarEstado(); } catch (e) { aviso(e.message); }
+  }
   function pintarActualiza() {
     const pend = est.actualizacion || [], b = $('actualiza-btn');
     let texto = '', accion = '';
@@ -370,12 +374,14 @@
     else if (reabriendo) texto = 'Abriendo la versión nueva de TetherLibre…';
     else if (est.confirmando) texto = 'Confirma la instalación en el cuadro que apareció en la pantalla.';
     else if (pend.length) { texto = 'Hay una actualización lista para instalar: ' + pend.map((x) => x.archivo).join(', ') + '.'; accion = 'actualizar'; }
+    else if (est.novedad && est.novedad.estado === 'bajando') texto = 'Bajando la versión ' + est.novedad.nueva + ' de GitHub…';
     else if (est.motorNuevo) { texto = 'Hay una versión nueva del motor de TetherLibre.'; accion = 'reiniciar'; }
     else if (est.actualizacionError) texto = 'La actualización de la carpeta «actualizacion» todavía no se puede instalar: ' + est.actualizacionError;
+    else if (est.novedad && est.novedad.nueva) { texto = 'Hay una versión nueva de TetherLibre: ' + est.novedad.nueva + ' (tienes la ' + est.novedad.actual + ').' + (est.novedad.puede ? '' : ' Bájala desde ' + est.novedad.pagina + '.'); accion = est.novedad.puede ? 'novedad' : ''; }
     $('actualiza').hidden = !texto;
     $('actualiza-texto').textContent = texto;
     b.hidden = !accion;
-    if (accion) { b.textContent = accion === 'actualizar' ? 'Instalar' : 'Reiniciar ahora'; b.dataset.accion = accion; }
+    if (accion) { b.textContent = { actualizar: 'Instalar', novedad: 'Bajar e instalar' }[accion] || 'Reiniciar ahora'; b.dataset.accion = accion; }
   }
   let pidiendoEstado = false;
   async function refrescarEstado() {
@@ -1929,6 +1935,13 @@
         (tt.reglas ? ' · ' + tt.reglas + (tt.reglas === 1 ? ' regla activa' : ' reglas activas') : '') + (tt.tope ? ' · límite alcanzado: sin red hasta mañana' : '');
     $('aj-t-estado').className = !tMod || tt.error || tt.tope ? 'mal-t' : 'tenue';
     $('aj-monitoreo').setAttribute('aria-checked', est.ajustes.monitoreo ? 'true' : 'false');
+    const nv = est.novedad;
+    $('aj-version').setAttribute('aria-checked', est.ajustes.buscarVersion !== false ? 'true' : 'false');
+    $('aj-version-buscar').disabled = !nv || nv.estado === 'buscando' || nv.estado === 'bajando';
+    $('aj-version-nota').className = !nv || nv.error ? 'mal-t' : 'tenue';
+    $('aj-version-nota').textContent = !nv ? 'No disponible: la sección de versiones no se cargó; vuelve a instalar la actualización.'
+      : nv.error ? nv.error : nv.estado === 'buscando' ? 'Consultando GitHub…' : nv.estado === 'bajando' ? 'Bajando la versión ' + nv.nueva + '…'
+      : 'Tienes la ' + nv.actual + '. ' + (nv.nueva ? 'Hay una más nueva: ' + nv.nueva + '.' : nv.estado === 'sin versiones' ? 'Todavía no hay versiones publicadas.' : nv.t ? 'Es la más reciente (consultado ' + fechaReg(nv.t) + ').' : 'Todavía no se ha consultado.');
     const ini = est.inicio || {};
     $('aj-inicio').setAttribute('aria-checked', ini.activo && ini.esta ? 'true' : 'false');
     $('aj-inicio-nota').textContent = ini.activo && !ini.esta ? 'Está activo pero abre otra copia de TetherLibre (' + ini.ruta + '). Enciéndelo de nuevo para usar esta.'
@@ -1976,6 +1989,12 @@
       await api('ajustes', { prioManual: { d: Math.max(0, Number($('aj-prio-d').value) || 0), u: Math.max(0, Number($('aj-prio-u').value) || 0) } });
       aviso('Velocidad de las demás apps al jugar guardada.'); refrescarEstado();
     } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-version').addEventListener('click', async () => {
+    try { await api('ajustes', { buscarVersion: est.ajustes.buscarVersion === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }
+  });
+  $('aj-version-buscar').addEventListener('click', async () => {
+    try { await api('novedad', { accion: 'buscar' }); refrescarEstado(); } catch (e) { aviso(e.message); }
   });
   $('aj-quic').addEventListener('click', async () => {
     try { await api('ajustes', { quicTcp: est.ajustes.quicTcp === false }); refrescarEstado(); } catch (e) { aviso('No se pudo guardar: ' + e.message); }

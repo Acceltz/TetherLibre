@@ -1,6 +1,12 @@
 ﻿# Repara TetherLibre cuando no abre: guarda los registros para revisarlos, prueba el motor actual e instala la versión nueva.
+param([string]$Carpeta = '')
 $ErrorActionPreference = 'Continue'
-$app = 'D:\Programas\TetherLibre'
+# La carpeta de TetherLibre: la que se indique, la que contiene esta, la del inicio con Windows o la que está abierta.
+$app = @($Carpeta; (Split-Path -Parent $PSScriptRoot); $PSScriptRoot
+    try { (Get-ScheduledTask -TaskName 'TetherLibre' -ErrorAction Stop).Actions[0].WorkingDirectory } catch { }
+    Get-Process -Name 'TetherLibre' -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Path) { Split-Path -Parent $_.Path } }) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'TetherLibre.exe')) } | Select-Object -First 1
+if (-not $app) { $app = (Read-Host 'Escribe la carpeta donde está TetherLibre.exe').Trim('"', ' ') }
+if (-not (Test-Path -LiteralPath (Join-Path $app 'TetherLibre.exe'))) { "No encontré TetherLibre.exe en «$app»."; exit 1 }
 $pd = Join-Path $app 'datos-programa'
 $rev = Join-Path $app ('diagnostico\revision ' + (Get-Date).ToString('yyyy-MM-dd HH-mm'))
 New-Item -ItemType Directory -Force $rev | Out-Null
