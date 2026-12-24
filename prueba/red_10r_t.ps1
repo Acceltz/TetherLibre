@@ -57,10 +57,9 @@ $ixW = & $ix 'app-wifi'; $ixJ = & $ix 'juego'; $ixQ = -1; $ixT = -1
 for ($k = 0; $k -lt $rr.Count; $k++) { if ($rr[$k].port -eq 443 -and $rr[$k].outbound) { $ixQ = $k }; if ($rr[$k].protocol -eq 'bittorrent') { $ixT = $k } }
 Ver 'la regla del programa va antes del juego, QUIC y torrents' ($ixW -ge 0 -and $ixW -lt $ixJ -and $ixW -lt $ixQ -and $ixW -lt $ixT) "programa $ixW juego $ixJ quic $ixQ torrent $ixT"
 Ver 'cada programa en su regla' ((($rr[$ixW].process_name | Sort-Object) -join ',') -eq 'chrome.exe,Steam.exe' -and (($rr[(& $ix 'app-celular')].process_name) -join ',') -eq 'Discord.exe' -and (($rr[(& $ix 'app-wifi-juego')].process_name) -join ',') -eq 'MiJuego.exe') ''
-$ixBl = -1; for ($k = 0; $k -lt $rr.Count; $k++) { if ($rr[$k].action -eq 'reject' -and $rr[$k].process_name) { $ixBl = $k } }
 $Ajustes.bloqueadas = @('chrome.exe'); $cb = (Config-PC 'celular') | ConvertFrom-Json; $rb = @($cb.route.rules)
-$iB = -1; $iW = -1; for ($k = 0; $k -lt $rb.Count; $k++) { if ($rb[$k].action -eq 'reject' -and $rb[$k].process_name -contains 'chrome.exe') { $iB = $k }; if ($rb[$k].outbound -eq 'app-wifi') { $iW = $k } }
-Ver 'un programa bloqueado sigue bloqueado aunque tenga red elegida' ($iB -ge 0 -and $iB -lt $iW) "bloqueo $iB red $iW"
+$iB = -1; $iW = -1; for ($k = 0; $k -lt $rb.Count; $k++) { if ($rb[$k].rule_set -eq 'sin-celular') { $iB = $k }; if ($rb[$k].outbound -eq 'app-wifi') { $iW = $k } }
+Ver 'un programa bloqueado en el celular nunca sale por él, aunque tenga red elegida (con Wi-Fi, va por el Wi-Fi)' ($iB -ge 0 -and $iB -lt $iW -and $rb[$iB].outbound -like 'wifi*' -and [IO.File]::ReadAllText((Ruta-Lista 'sin-celular')) -like '*chrome.exe*') "bloqueo $iB red $iW"
 $Ajustes.bloqueadas = @()
 Ver 'el motor sabe qué selectores revisar' (@($Red2.appSel).Count -eq 3 -and $Red2.aplicado['app-wifi'] -eq $Red2.tagWifiM) (@($Red2.appSel | ForEach-Object { $_.sel }) -join ',')
 $Redes.lista = @(); $c1 = (Config-PC 'celular') | ConvertFrom-Json
@@ -261,7 +260,7 @@ $Ajustes.torrentCel = $true
 
 $E.apiLista = $false; $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $E.tunFallos = 0; $script:log = 'WARN algo'; $script:detenido = 0
 function Detener-PC { $script:detenido++; $Proc.pc = $null; $Proc.modo = $null }
-$Proc.modo = 'monitor'; $Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 2 }; $Proc.inicioPc = (Get-Date).AddSeconds(-50); $script:ev.Clear(); $script:inicios = 0
+$Proc.modo = 'monitor'; $Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 2 }; $Proc.inicioPc = (Get-Date).AddSeconds(-50); $E.apiFallos = 14; $E.apiVista = $false; $script:ev.Clear(); $script:inicios = 0
 Monitor
 Ver 'monitoreo vivo 45 s sin abrir el adaptador: se cierra, avisa y reintenta en 30 s' ($script:detenido -eq 1 -and ($script:ev -join '|') -like '*no abrió el adaptador en 45 s*' -and ($E.monitorEspera - (Get-Date)).TotalSeconds -gt 25 -and $script:inicios -eq 0) ($script:ev -join '|')
 $pz = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Paso-Celular' -or ($args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Body.Extent.Text.Contains("'iniciando' {")) }, $true) | Select-Object -First 1

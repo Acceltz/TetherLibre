@@ -275,9 +275,9 @@ Ver 'al frente con UDP: juego' ((Detectar-Juego).app -eq 'Raro3.exe')
 [void](Accion @{ accion = 'no-es-juego'; app = 'Raro3.exe' })
 Ver '«no es juego»: no se detecta y no rehace el túnel' ($null -eq (Detectar-Juego) -and @($Ajustes.noJuegos) -contains 'Raro3.exe' -and $script:reap -eq 0)
 [void](Accion @{ accion = 'marcar-juego'; app = 'Raro3.exe' })
-Ver '«es juego»: sale de la lista de no juegos y queda marcado' (@($Ajustes.noJuegos) -notcontains 'Raro3.exe' -and @($Ajustes.juegos) -contains 'Raro3.exe' -and $script:reap -eq 1)
+Ver '«es juego»: sale de la lista de no juegos y queda marcado' (@($Ajustes.noJuegos) -notcontains 'Raro3.exe' -and @($Ajustes.juegos) -contains 'Raro3.exe' -and $script:reap -eq 0)
 [void](Accion @{ accion = 'no-es-juego'; app = 'cs2.exe' }); $cj = (Config-PC 'celular') | ConvertFrom-Json
-Ver 'un juego conocido marcado como no juego sale de la vía del juego' (@(($cj.route.rules | Where-Object { $_.outbound -eq 'juego' -and $_.process_name }).process_name) -notcontains 'cs2.exe' -and $script:reap -eq 2)
+Ver 'un juego conocido marcado como no juego sale de la vía del juego' ([IO.File]::ReadAllText((Ruta-Lista 'juegos')) -notlike '*cs2.exe*' -and @($cj.route.rules | Where-Object { $_.outbound -eq 'juego' -and $_.rule_set -eq 'juegos' }).Count -eq 1 -and $script:reap -eq 0)
 [void](Accion @{ accion = 'quitar-no-juego'; app = 'cs2.exe' })
 Ver 'quitar «no es juego»' (@($Ajustes.noJuegos) -notcontains 'cs2.exe')
 $script:frente = 'MiJuego.exe'

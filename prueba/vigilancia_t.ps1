@@ -46,7 +46,7 @@ $FW.Clear(); $r = Accion @{ accion = 'bloquear-ip'; ip = '203.0.113.9' }
 "ip en el túnel: $($E.ipsBloq -join ',') | túnel rehecho: $script:reaplicado"
 $Ajustes = Ajustes-Fabrica; $PuertoCanal = 1; $Ses.usuario = 'u'; $Ses.clave = 'c'
 [IO.File]::WriteAllText('/tmp/c9l.json', (Config-PC 'celular')); [IO.File]::WriteAllText('/tmp/c9l-m.json', (Config-PC 'monitor'))
-"regla sing-box: " + ((Get-Content /tmp/c9l.json -Raw | ConvertFrom-Json).route.rules | ? { $_.ip_cidr -and $_.action -eq 'reject' -and $_.ip_cidr -contains '203.0.113.9/32' } | % { ConvertTo-Json $_ -Compress })
+"lista de bloqueos de sing-box: $([IO.File]::ReadAllText((Ruta-Lista 'bloqueos')))"
 $script:ultimaIp = '0.0.0.0'; function New-NetFirewallRule { param($Name, $DisplayName, $Group, $Direction, $Program, $RemoteAddress, $LocalPort, $Protocol, $Action, $Profile, $ErrorAction) $FW[$Name] = $DisplayName }
 try { [void](Accion @{ accion = 'bloquear-ip'; ip = '198.51.100.7' }); 'NO detectó la regla mal guardada' } catch { "regla mal guardada → error: $($_.Exception.Message)" }
 $FW.Clear(); $E.fwSincT = $null; Sincronizar-Bloqueos $false; "regla quitada en Windows → ip fuera del túnel: '$($E.ipsBloq -join ',')' | túnel rehecho: $script:reaplicado"

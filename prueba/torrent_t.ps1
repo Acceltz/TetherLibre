@@ -24,7 +24,7 @@ function Clash($m, $r) { "CLASH $m $r" | Write-Host }
 $Ajustes = Cargar-Ajustes; "ajustes de fábrica: $(ConvertTo-Json $Ajustes.torrent -Compress)"
 Asegurar-Dia
 [void](Sumar $Datos.dia.apps 'qbittorrent.exe' 300MB 900MB); [void](Sumar $Datos.dia.apps 'chrome.exe' 1MB 1MB); [void](Sumar $Datos.dia.apps 'raro.exe' 1MB 5MB)
-$cv = Sumar $Datos.dia.conv 'udp|1.2.3.4|6881' 1 1; $cv.p = 'bittorrent'; $cv.apps = @('raro.exe', 'firefox.exe')
+$cv = Sumar $Datos.dia.conv 'tcp|1.2.3.4|6881' 1 1; $cv.p = 'bittorrent'; $cv.apps = @('raro.exe', 'firefox.exe')
 "programas: $((Programas-Torrent) -join ',')"
 Aplicar-Torrents $true; "todo apagado → reglas: $($FW.Count) | consultas: $script:consultas | estado: $(ConvertTo-Json $E.torrent -Compress)"
 Aplicar-Torrents $true; "segunda vez sin nada encendido → consultas: $script:consultas"
@@ -35,4 +35,4 @@ $Ajustes.torrent = Torrent-Valido @{ lan = $false; entrantes = $true; limite = 5
 $Ajustes.torrent = Torrent-Valido @{ lan = $false; entrantes = $false; limite = 0 }; Aplicar-Torrents $true; "todo apagado de nuevo → reglas: $($FW.Count)"
 "valores raros: $(ConvertTo-Json (Torrent-Valido @{ lan = 'x'; entrantes = 1; limite = '-5' }) -Compress) $(ConvertTo-Json (Torrent-Valido @{ limite = 'abc' }) -Compress)"
 $Ajustes.torrentCel = $false; $PuertoCanal = 1; $Ses.usuario = 'u'; $Ses.clave = 'c'; $cfg = Config-PC 'celular' | ConvertFrom-Json
-"sing-box (torrent fuera del celular): " + (($cfg.route.rules | ? { $_.protocol -eq 'bittorrent' -or ($_.process_name -and ($_.process_name -contains 'qbittorrent.exe')) } | % { ConvertTo-Json $_ -Compress }) -join ' ; ')
+"sing-box (torrent fuera del celular): " + (($cfg.route.rules | ? { $_.protocol -eq 'bittorrent' -or $_.rule_set -eq 'torrents' } | % { ConvertTo-Json $_ -Compress }) -join ' ; ')

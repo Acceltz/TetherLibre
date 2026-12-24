@@ -6,7 +6,7 @@ RequestExecutionLevel admin
 
 !define NOMBRE "TetherLibre"
 !ifndef VERSION
-  !define VERSION "2026.12.04.1"
+  !define VERSION "2026.12.24.1"
 !endif
 !ifndef ORIGEN
   !define ORIGEN "/home/claude/kit/TetherLibre"
@@ -121,8 +121,9 @@ Section "Uninstall"
     DetailPrint "Cerrando TetherLibre…"
     Sleep 25000
   ${EndIf}
-  ; Las reglas del cortafuegos que crearon las opciones de torrents se quitan.
-  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Remove-NetFirewallRule -Group 'TetherLibre torrents' -ErrorAction SilentlyContinue"`
+  ; Todas las reglas del cortafuegos que creó TetherLibre (bloqueos de programas, IP y puertos, y torrents) se quitan: sin el
+  ; panel no habría dónde verlas ni quitarlas.
+  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Remove-NetFirewallRule -Group 'TetherLibre','TetherLibre torrents' -ErrorAction SilentlyContinue"`
   Pop $0
   ; Si se configuró para abrir con Windows, se quita.
   nsExec::Exec 'schtasks /Delete /TN "TetherLibre" /F'

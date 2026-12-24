@@ -154,6 +154,7 @@ function Limites-Iniciales {
 }
 function Activar-Prioridad {
     $Prio.activoDesde = Get-Date; $Prio.recortes = 0; $Prio.base = $null; $Prio.cambioT = Get-Date; $Prio.cuentaT = $null; $Prio.redReg = Red-Compartida
+    $Prio.altas = New-Object Collections.ArrayList; $Prio.pausa = 0; $Prio.pausaT = $null
     Limites-Iniciales
     $quien = if ($Prio.juego) { $Prio.nombre } else { 'el modo juego' }
     Evento 'info' "Prioridad para $quien por $(Nombre-Red $Prio.redReg): las demás apps quedan con $(if ($Prio.limD) { Texto-Vel $Prio.limD } else { 'bajada libre' }) de bajada y $(if ($Prio.limU) { Texto-Vel $Prio.limU } else { 'subida libre' }) de subida y se frenan si sube el ping"
@@ -172,7 +173,7 @@ function Desactivar-Prioridad {
 function Ajustar-Limite {
     # Si la red compartida cambió (por caída), se suelta el regulador anterior y se empieza a contar en el nuevo.
     $red = Red-Compartida
-    if ($red -ne $Prio.redReg) { $ant = Puente-De $Prio.redReg; if ($ant) { $ant.Bajada.Tasa = 0; $ant.Subida.Tasa = 0 }; $Prio.redReg = $red; $Prio.cuentaT = $null; $Prio.base = $null; Limites-Iniciales }
+    if ($red -ne $Prio.redReg) { $ant = Puente-De $Prio.redReg; if ($ant) { $ant.Bajada.Tasa = 0; $ant.Subida.Tasa = 0 }; $Prio.redReg = $red; $Prio.cuentaT = $null; $Prio.base = $null; $Prio.altas.Clear(); $Prio.pausa = 0; $Prio.pausaT = $null; Limites-Iniciales }
     $p = Puente-De $red
     if (-not $p) { return }
     $ahora = Get-Date
@@ -187,10 +188,24 @@ function Ajustar-Limite {
     if (-not ($m.d -gt 0 -or $m.u -gt 0) -and $q) {
         $techo = Techo-Red $red; $pz = Pisos
         $alta = ($null -ne $q.cola -and $q.cola -gt $q.umbral) -or $q.perdidas -ge 2
+        # Cola alta que no cede: si en 30 s siguió alta en 6 revisiones (una cada 2 s) a pesar de los recortes, esa cola no la
+        # causan las demás apps (una señal que varía, otro equipo). Se les devuelve la velocidad y durante 1 min (el doble cada vez)
+        # solo se recorta si la cola pasa claramente de la que había con ellas frenadas.
+        $um = [double]$q.umbral
+        if ($Prio.pausaT -and $ahora -ge $Prio.pausaT) { $Prio.pausaT = $null }
+        if ($Prio.pausaT) { $um = [math]::Max($um, 15 + 1.5 * [double]$Prio.colaAjena); $alta = ($null -ne $q.cola -and $q.cola -gt $um) -or $q.perdidas -ge 2 }
+        if ($alta -and (-not $Prio.altas.Count -or ($ahora - $Prio.altas[$Prio.altas.Count - 1]).TotalSeconds -ge 2)) {
+            [void]$Prio.altas.Add($ahora); while (($ahora - $Prio.altas[0]).TotalSeconds -gt 30) { $Prio.altas.RemoveAt(0) }
+            if ($Prio.altas.Count -ge 6 -and ($Prio.limD -gt 0 -or $Prio.limU -gt 0)) {
+                $Prio.pausa = [math]::Min(600, 2 * [math]::Max(30, [int]$Prio.pausa)); $Prio.pausaT = $ahora.AddSeconds($Prio.pausa); $Prio.altas.Clear()
+                $Prio.colaAjena = $(if ($null -ne $q.cola10) { $q.cola10 } else { $q.cola }); Limites-Iniciales; $Prio.cambioT = $ahora; $alta = $false
+                Evento 'info' "El ping sigue alto aunque se frenó a las demás apps: no lo causan ellas. Recuperan su velocidad durante $($Prio.pausa) s"
+            }
+        }
         if ($alta -and ($ahora - $Prio.cambioT).TotalSeconds -ge 2) {
             # Cola alta: la dirección que se está usando queda con una parte de lo que usa de verdad (más recorte cuanto más
             # alta la cola; 70 % si se perdieron dos paquetes).
-            $f = if ($null -ne $q.cola -and $q.cola -gt $q.umbral) { 0.85 - 0.35 * [math]::Min(1.0, ($q.cola - $q.umbral) / $q.umbral) } else { 0.7 }
+            $f = if ($null -ne $q.cola -and $q.cola -gt $um) { 0.85 - 0.35 * [math]::Min(1.0, ($q.cola - $um) / $um) } else { 0.7 }
             $antes = "$(if ($Prio.limD) { Texto-Vel $Prio.limD } else { 'libre' })/$(if ($Prio.limU) { Texto-Vel $Prio.limU } else { 'libre' })"; $hubo = $false
             if ($Prio.usoD -gt $pz.d -and ($Prio.limD -le 0 -or $Prio.usoD -gt 0.3 * $Prio.limD)) { $Prio.limD = [math]::Max($pz.d, $f * $Prio.usoD); $hubo = $true }
             if ($Prio.usoU -gt $pz.u -and ($Prio.limU -le 0 -or $Prio.usoU -gt 0.3 * $Prio.limU)) { $Prio.limU = [math]::Max($pz.u, $f * $Prio.usoU); $hubo = $true }
@@ -502,7 +517,8 @@ function Limite-Alcanzado {
     $l = $E.limite; if (-not $l) { return $false }
     return (([double]$l.topeDia -gt 0 -and [double]$l.dia -ge [double]$l.topeDia) -or ([double]$l.topeMes -gt 0 -and [double]$l.mes -ge [double]$l.topeMes))
 }
-function Poner-Selector([string]$sel, [string]$tag, [bool]$mover = $true) {
+function Poner-Selector([string]$sel, [string]$tag, [bool]$mover = $true, [bool]$caida = $false) {
+    # $caida: la red que se deja no responde; todo lo que seguía por ella se cierra, también lo del juego.
     if ($Red2.aplicado[$sel] -eq $tag) { return }
     $req = [Net.HttpWebRequest]::Create("http://127.0.0.1:$PuertoApi/proxies/$sel")
     $req.Method = 'PUT'; $req.Proxy = $null; $req.Timeout = 1500; $req.ContentType = 'application/json'
@@ -511,18 +527,20 @@ function Poner-Selector([string]$sel, [string]$tag, [bool]$mover = $true) {
     $st = $req.GetRequestStream(); $st.Write($b, 0, $b.Length); $st.Close()
     $req.GetResponse().Close()
     $Red2.aplicado[$sel] = $tag
-    if ($sel -ne 'juego' -and $mover) { Mover-Conexiones $sel $tag }
+    if ($caida -or ($sel -ne 'juego' -and $mover)) { Mover-Conexiones $sel $tag $caida }
 }
-function Mover-Conexiones([string]$sel, [string]$tag) {
+function Mover-Conexiones([string]$sel, [string]$tag, [bool]$caida = $false) {
     # Un cambio de red no mueve las conexiones ya abiertas: las que descargan de verdad (1 Mb/s o más desde que se abrieron,
     # con al menos 1 MB) y siguen por la red anterior se cortan, y el programa las vuelve a abrir por la nueva. Las de los
-    # juegos y las que casi no descargan nunca se tocan.
+    # juegos y las que casi no descargan nunca se tocan. Si la red anterior se cayó se cierran todas: ya no llevan nada, y
+    # mientras siguen abiertas el programa cree que está conectado y espera minutos.
     try { $x = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { return }
     $n = 0; $ahora = [DateTime]::UtcNow
     foreach ($c in @($x.connections)) {
         $ch = @($c.chains)
         if ($ch -notcontains $sel -or [string]$ch[0] -eq $tag) { continue }
         $app = if ($c.metadata.processPath) { Split-Path -Leaf ([string]$c.metadata.processPath) } else { '' }
+        if ($caida) { try { [void](Clash 'DELETE' "/connections/$($c.id)"); $n++ } catch { }; continue }
         if ($app -and ($ProcesosJuego.ContainsKey($app) -or @($Ajustes.juegos) -contains $app -or $app -eq $Prio.juego)) { continue }
         # sing-box da la hora con nanosegundos; .NET lee hasta 7 decimales.
         $ini = [DateTimeOffset]::MinValue; if (-not [DateTimeOffset]::TryParse(([string]$c.start -replace '(\.\d{7})\d+', '$1'), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$ini)) { continue }
@@ -532,7 +550,8 @@ function Mover-Conexiones([string]$sel, [string]$tag) {
         try { [void](Clash 'DELETE' "/connections/$($c.id)"); $n++ } catch { }
     }
     $donde = if ($tag -eq 'wifi-regulado' -and $Proc.modo -eq 'monitor') { 'el regulador del Wi-Fi' } else { Nombre-Red $(if ($tag -like 'wifi*') { 'wifi' } else { 'celular' }) }
-    if ($n) { Evento 'info' "$n $(if ($n -eq 1) { 'descarga' } else { 'descargas' }) de $(if ($sel -eq 'descarga') { 'torrents' } elseif ($sel -like 'app-*') { 'los programas con red elegida' } else { 'las demás apps' }) se reabren por $donde" }
+    if ($n -and $caida) { Evento 'info' "$n $(if ($n -eq 1) { 'conexión que seguía' } else { 'conexiones que seguían' }) por la red caída $(if ($n -eq 1) { 'se cerró' } else { 'se cerraron' }): los programas se reconectan por $donde" }
+    elseif ($n) { Evento 'info' "$n $(if ($n -eq 1) { 'descarga' } else { 'descargas' }) de $(if ($sel -eq 'descarga') { 'torrents' } elseif ($sel -like 'app-*') { 'los programas con red elegida' } else { 'las demás apps' }) se reabren por $donde" }
 }
 function Trafico-Wifi {
     # Lo que este PC usó en el Wi-Fi o cable en los últimos 10 s (bytes/s, bajada + subida).
@@ -619,6 +638,8 @@ function Revisar-Redes {
     # última medición mientras la otra red reemplaza al juego por caída.
     $fuera = { param($k)
         if ($Red2.failover -and $k -eq $Red2.caidaRed) { return $true }
+        # Un Wi-Fi o cable sin internet según Windows y que nunca respondió un ping no recibe tráfico (antes, 60 s a ciegas).
+        if ($k -eq 'wifi' -and -not $Red2.respondiowifi -and -not @($Redes.lista | Where-Object { $_.nombre -eq $Red2.iface -and $_.conectividad -eq 'Internet' }).Count) { return $true }
         if (-not ($Red2.activaDesde -and ($ahora - $Red2.activaDesde).TotalSeconds -ge 60)) { return $false }
         $l = @($Red2.muestras[$k].ToArray() | Where-Object { [double]$_.v -ge 0 } | Select-Object -Last 1)
         if ($l.Count -and ($ahora - $l[0].t).TotalSeconds -le 30) { return $false }
@@ -680,16 +701,20 @@ function Revisar-Redes {
     $des = $mas
     if ($des -eq 'celular' -and $Ajustes.torrentCel -eq $false) { $des = 'wifi' }
     $Red2.descarga = $des
-    Poner-Selector 'juego' $(if ($Red2.juego -eq 'wifi') { 'wifi' } else { 'celular-directo' })
-    Poner-Selector 'descarga' $(if ($Red2.descarga -eq 'wifi') { $Red2.tagWifiM } else { 'celular' })
-    Poner-Selector 'masivo' $(if ($Red2.masivo -eq 'wifi') { $Red2.tagWifiM } else { 'celular' })
+    # ¿Se cayó la red por la que va ahora ese selector? Si nunca respondió ping (hay redes que lo filtran) no se sabe: lo que
+    # está abierto por ella no se cierra.
+    $cae = { param($s2) $r = if ([string]$Red2.aplicado[$s2] -like 'wifi*') { 'wifi' } else { 'celular' }; [bool]$Red2['respondio' + $r] -and (& $fuera $r) }
+    Poner-Selector 'dns' $(if ((& $fuera 'celular') -and -not (& $fuera 'wifi')) { 'wifi' } else { 'celular-directo' }) $false
+    Poner-Selector 'juego' $(if ($Red2.juego -eq 'wifi') { 'wifi' } else { 'celular-directo' }) $true (& $cae 'juego')
+    Poner-Selector 'descarga' $(if ($Red2.descarga -eq 'wifi') { $Red2.tagWifiM } else { 'celular' }) $true (& $cae 'descarga')
+    Poner-Selector 'masivo' $(if ($Red2.masivo -eq 'wifi') { $Red2.tagWifiM } else { 'celular' }) $true (& $cae 'masivo')
     # Programas con red elegida: por esa red, salvo que esté caída y la otra no.
     foreach ($x in @($Red2.appSel)) {
         if (-not $x) { continue }
         $otraRed = & $otraDe $x.red
         $usarOtra = ((& $fuera $x.red) -and -not (& $fuera $otraRed)) -or ($x.red -eq 'celular' -and -not (& $fuera 'wifi') -and (Limite-Alcanzado))
         $antes = $Red2.aplicado[$x.sel]; $nuevo = if ($usarOtra) { $x.otra } else { $x.pref }
-        Poner-Selector $x.sel $nuevo (-not $x.juego)
+        Poner-Selector $x.sel $nuevo (-not $x.juego) (& $cae $x.sel)
         if ($x.red -eq 'celular' -and $antes -ne $nuevo -and -not (& $fuera 'celular') -and $Red2.aplicado[$x.sel] -eq $nuevo) {
             Evento 'info' $(if ($usarOtra) { 'Tope de datos del celular alcanzado: los programas fijados al celular van por el Wi-Fi o cable' } else { 'Los programas fijados al celular vuelven a los datos del celular' })
         }

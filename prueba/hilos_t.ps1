@@ -147,10 +147,10 @@ $tiempos = foreach ($i in 1..3) { $sw = [Diagnostics.Stopwatch]::StartNew(); $pp
 Ver 'con el cortafuegos ocupado, otras consultas responden al momento' ((@($tiempos) | Measure-Object -Maximum).Maximum -lt 400 -and -not $acc.IsCompleted) "ms: $($tiempos -join ',') acción lista=$($acc.IsCompleted)"
 $ra = Obj $acc; $msAcc = $t0.ElapsedMilliseconds
 Ver 'la acción termina bien después' ($ra.ok -and $ra.regla -eq (Id-Regla 'ip|203.0.113.5') -and -not $ra.yaExistia -and $msAcc -ge 1400) "$(ConvertTo-Json $ra -Compress) $msAcc ms"
-Ver 'IP al túnel y túnel rehecho una vez' (@($E.ipsBloq) -join ',' -eq '203.0.113.5' -and $script:reaplicado -eq 1) "$(@($E.ipsBloq) -join ',') reaplicado=$script:reaplicado"
+Ver 'IP al túnel sin rehacerlo (10w)' (@($E.ipsBloq) -join ',' -eq '203.0.113.5' -and $script:reaplicado -eq 0) "$(@($E.ipsBloq) -join ',') reaplicado=$script:reaplicado"
 Ver 'aviso y conexión abierta cortada' (($Eventos2 -join '|') -like '*Cortafuegos: conexiones hacia 203.0.113.5 bloqueadas*' -and ($script:cortadas -join '|') -eq 'DELETE /connections/c1') "$($script:cortadas -join '|')"
 [AppDomain]::CurrentDomain.SetData('tl.espera', 0)
-$rb = Obj (Pedir '/api/accion' @{ accion = 'bloquear-ip'; ip = '203.0.113.5' }); Ver 'la misma IP otra vez: ya existía' ($rb.yaExistia -eq $true -and $FW.Count -eq 1 -and $script:reaplicado -eq 1)
+$rb = Obj (Pedir '/api/accion' @{ accion = 'bloquear-ip'; ip = '203.0.113.5' }); Ver 'la misma IP otra vez: ya existía' ($rb.yaExistia -eq $true -and $FW.Count -eq 1 -and $script:reaplicado -eq 0)
 # b) Puerto, reglas y quitar.
 $rc = Obj (Pedir '/api/accion' @{ accion = 'cerrar-puerto'; puerto = '3389'; proto = 'tcp' })
 $rg = Obj (Pedir '/api/reglas')
@@ -162,7 +162,7 @@ Ver 'validación antes del hilo (puerto del panel)' ((Texto (Pedir '/api/accion'
 # c) Error de Windows: respuesta 400 con el motivo y nada cambia en el túnel.
 [AppDomain]::CurrentDomain.SetData('tl.falla', 'Acceso denegado.')
 $re = Pedir '/api/accion' @{ accion = 'bloquear-ip'; ip = '198.51.100.20' }
-Ver 'error del cortafuegos: 400 con el motivo' ((Cod $re) -eq 400 -and (Texto $re) -like '*Acceso denegado*' -and @($E.ipsBloq).Count -eq 1 -and $script:reaplicado -eq 1)
+Ver 'error del cortafuegos: 400 con el motivo' ((Cod $re) -eq 400 -and (Texto $re) -like '*Acceso denegado*' -and @($E.ipsBloq).Count -eq 1 -and $script:reaplicado -eq 0)
 [AppDomain]::CurrentDomain.SetData('tl.falla', '')
 # d) Dos pedidos seguidos: se hacen en orden (bloquear y enseguida quitar).
 $rid = Id-Regla 'ip|192.0.2.44'
@@ -183,7 +183,7 @@ $FW['TetherLibre-afuera0000001'] = [pscustomobject]@{ Name = 'TetherLibre-afuera
 $E.fwSincT = $null; Sincronizar-Bloqueos $false
 Ver 'la sincronización queda en un hilo' ($Diferidas.Count -eq 1)
 Sincronizar-Bloqueos $false; Ver 'y no se repite antes de 10 minutos' ($Diferidas.Count -eq 1)
-Vaciar; Ver 'regla puesta en Windows: su IP llega al túnel' ((@($E.ipsBloq) -join ',') -match '198\.51\.100\.9' -and $script:reaplicado -ge 3) "$(@($E.ipsBloq) -join ',')"
+Vaciar; Ver 'regla puesta en Windows: su IP llega al túnel' ((@($E.ipsBloq) -join ',') -match '198\.51\.100\.9' -and $script:reaplicado -eq 0) "$(@($E.ipsBloq) -join ',')"
 # g) Windows no responde: al vencer el plazo se responde con error y el hilo del cortafuegos queda libre.
 $PlazoDiferidas = 1; [AppDomain]::CurrentDomain.SetData('tl.espera', 2500)
 $sw = [Diagnostics.Stopwatch]::StartNew(); $rt = Pedir '/api/accion' @{ accion = 'bloquear-ip'; ip = '198.51.100.30' }
@@ -223,9 +223,9 @@ ${function:Lista-Registro} = { param($tipo, $q, $desde, $n) Start-Sleep -Millise
 [void](Hasta (Pedir '/api/apps?rango=2026-11-05'))
 Ver 'consulta lenta anotada' ($Lentos['GET /api/registro'].veces -eq 1 -and $Lentos['GET /api/registro'].max -ge 590) (ConvertTo-Json $Lentos -Compress)
 Ver 'las rápidas no' (-not $Lentos.ContainsKey('GET /api/ping') -and $Lentos.Count -eq 1) (@($Lentos.Keys) -join ',')
-function Reaplicar { Start-Sleep -Milliseconds 600; $script:reaplicado++ }
+function Aplicar-Listas { Start-Sleep -Milliseconds 600 }
 [void](Hasta (Pedir '/api/accion' @{ accion = 'bloquear-ip'; ip = '192.0.2.77' })); Vaciar
-Ver 'lo que tarda la respuesta de un hilo (rehacer el túnel) también se anota' ($Lentos['Respuesta de un hilo'].veces -ge 1) (@($Lentos.Keys) -join ',')
+Ver 'lo que tarda la respuesta de un hilo también se anota' ($Lentos['Respuesta de un hilo'].veces -ge 1) (@($Lentos.Keys) -join ',')
 [void](Hasta (Pedir ('/api/registro?rango=' + ('x' * 200))))
 Ver 'nombre de consulta recortado a 80' (@($Lentos.Keys | Where-Object { $_ -like 'GET /api/registro*xxx' -and $_.Length -eq 80 }).Count -eq 1) (@($Lentos.Keys) -join ',')
 $sw = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep -Milliseconds 520; Cronometrar 'GET /api/apps  un día' $sw

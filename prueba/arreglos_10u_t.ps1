@@ -75,7 +75,7 @@ Paso
 Ver 'en error con el monitoreo no toca el túnel (como antes)' ($script:detenido -eq 1 -and $S.fase -eq 'error') $S.fase
 
 "--- 5. Limitador sin techo: no crece sin fin ni desborda"
-$Prio = @{ redReg = 'wifi'; limD = 2e6; limU = 3e5; usoD = 1.5e6; usoU = 2e5; cambioT = (Get-Date).AddSeconds(-10); cuentaT = $null; partidaDesde = $null }
+$Prio = @{ altas = (New-Object Collections.ArrayList); redReg = 'wifi'; limD = 2e6; limU = 3e5; usoD = 1.5e6; usoU = 2e5; cambioT = (Get-Date).AddSeconds(-10); cuentaT = $null; partidaDesde = $null }
 $Ajustes = @{ prioManual = @{ d = 0; u = 0 }; topeDescargas = 0 }
 $puente = [pscustomobject]@{ Bajados = 0L; Subidos = 0L; Bajada = [pscustomobject]@{ Tasa = 0L }; Subida = [pscustomobject]@{ Tasa = 0L } }
 function Red-Compartida { 'wifi' }; function Puente-De($r) { $puente }; function Wifi-Medido { $false }
@@ -96,7 +96,7 @@ $Prio.limD = 0; $Prio.cambioT = (Get-Date).AddSeconds(-5); function Cola-Red($r)
 function Top-Apps { @() }
 $puente.Bajados += 5000000L; $Prio.cuentaT = (Get-Date).AddSeconds(-1); Ajustar-Limite
 Ver 'con la cola alta vuelve a recortar desde «libre»' ($Prio.limD -gt 0 -and $Prio.limD -lt 5e6) $Prio.limD
-$Prio = @{ redReg = 'wifi'; limD = 2e6; limU = 0; usoD = 1.5e6; usoU = 0; cambioT = (Get-Date).AddSeconds(-10); cuentaT = $null }
+$Prio = @{ altas = (New-Object Collections.ArrayList); redReg = 'wifi'; limD = 2e6; limU = 0; usoD = 1.5e6; usoU = 0; cambioT = (Get-Date).AddSeconds(-10); cuentaT = $null }
 function Wifi-Medido { $true }; function Capacidad-Red($r) { @{ d = 4e6; u = 1e6 } }; function Cola-Red($r) { @{ cola = 2; umbral = 15; perdidas = 0 } }
 for ($i = 0; $i -lt 100; $i++) { $puente.Bajados += 1500000L; $Prio.cambioT = (Get-Date).AddSeconds(-4); $Prio.cuentaT = (Get-Date).AddSeconds(-1); Ajustar-Limite }
 Ver 'con techo conocido sigue subiendo hasta el techo (como antes)' ([math]::Abs($Prio.limD - 0.85 * 4e6) -lt 1) $Prio.limD

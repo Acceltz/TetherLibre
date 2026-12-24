@@ -913,7 +913,7 @@
     const dominio = host && !esIp(host) && !/^\(/.test(host) ? host : '';
     return [
       app && { t: 'Cortar todas las conexiones de ' + app, fn: () => hacer({ accion: 'cortar-app', app }, (r) => r.cortadas + ' conexiones cortadas.') },
-      dominio && { t: 'Bloquear ' + dominio + ' y sus subdominios', peligro: true, fn: () => hacer({ accion: 'bloquear-dominio', dominio }, dominio + ' bloqueado mientras TetherLibre esté abierto. Se quita en Seguridad › Reglas y bloqueos.') },
+      dominio && { t: 'Bloquear ' + dominio + ' y sus subdominios', peligro: true, fn: () => hacer({ accion: 'bloquear-dominio', dominio }, dominio + ' bloqueado mientras TetherLibre esté abierto (con Wi-Fi o cable, solo sus conexiones IPv4). Se quita en Seguridad › Reglas y bloqueos.') },
       ip && { t: 'Bloquear la IP ' + ip + ' (cortafuegos de Windows)', peligro: true, confirmar: 'Clic de nuevo para bloquear ' + ip, fn: () => hacer({ accion: 'bloquear-ip', ip }, 'Conexiones hacia ' + ip + ' bloqueadas en el cortafuegos de Windows.') },
       { sep: true },
       (dominio || ip) && { t: 'Medir ping', fn: () => api('juegos/medir', { host: dominio || ip }).then(() => aviso('Midiendo el ping a ' + (dominio || ip) + ': míralo en Juegos › Otros servidores.'), (e) => aviso('No se pudo medir: ' + e.message)) },
@@ -1124,7 +1124,7 @@
   $('reg-recargar').addEventListener('click', cargarReglas);
   $('dom-agregar').addEventListener('click', async () => {
     const d = $('dom-nuevo').value.trim(); if (!d) return;
-    try { await hacer({ accion: 'bloquear-dominio', dominio: d }, d + ' bloqueado con sus subdominios.'); $('dom-nuevo').value = ''; } catch (e) { aviso(e.message); }
+    try { await hacer({ accion: 'bloquear-dominio', dominio: d }, d + ' bloqueado con sus subdominios (con Wi-Fi o cable, solo sus conexiones IPv4).'); $('dom-nuevo').value = ''; } catch (e) { aviso(e.message); }
   });
   $('dom-nuevo').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('dom-agregar').click(); });
   $('aj-nueva').addEventListener('click', async () => {

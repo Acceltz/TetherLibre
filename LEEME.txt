@@ -200,7 +200,8 @@ Acciones:
 Los programas de Windows y de TetherLibre no se pueden bloquear ni cerrar. Cerrar solo
 alcanza los programas abiertos con tu cuenta sin permisos de administrador; los demás se
 cierran desde el Administrador de tareas.
-Todas las reglas se ven y se quitan en Seguridad > Reglas y bloqueos. Pedir dos
+Todas las reglas se ven y se quitan en Seguridad > Reglas y bloqueos; al desinstalar
+TetherLibre también se quitan. Pedir dos
 veces la misma regla no la repite; mientras una acción se aplica, el panel lo
 dice y no deja lanzarla de nuevo.
 Exportar guarda la tabla en CSV (se abre en Excel).
@@ -210,7 +211,8 @@ AVISOS Y LÍMITES
     empieza el ciclo): avisa al 80 % y al 100 % y, si se elige, apaga los datos
     del celular. El Panel muestra cuánto va.
   - Límite por aplicación con el celular: al pasarse, el programa queda sin
-    datos del celular hasta el día siguiente.
+    datos del celular hasta el día siguiente. Si además hay un Wi-Fi o cable,
+    sigue por esa red.
   - Aviso cuando un programa usa internet por primera vez.
   - Aviso de posible malware: cada conexión nueva se compara con las listas de
     malware y, además, cada minuto se revisan todas las conexiones del PC (también
@@ -225,7 +227,8 @@ AVISOS Y LÍMITES
     medir el ping) aparecen como «TetherLibre (motor)».
   - Torrents (Ajustes): además de Torrent por el celular, se les puede quitar
     la red local, las conexiones entrantes o ponerles un límite diario con
-    cualquier red (al pasarlo quedan sin red hasta el día siguiente). Todo
+    cualquier red (al pasarlo quedan sin red hasta el día siguiente o hasta
+    que cierres TetherLibre). Todo
     viene permitido; usa el cortafuegos de Windows y se quita al apagarlo o al
     desinstalar TetherLibre.
 Modo juego    Botón arriba a la derecha: deja una sola vista con el ping de la
@@ -356,6 +359,8 @@ LIMITACIONES
 - Llamadas y juegos en línea viajan dentro de un canal TCP: pueden tener algo más
   de retraso que el anclaje normal.
 - Consume los datos del plan del celular.
+- Con Wi-Fi o cable, el monitoreo mide y bloquea dominios solo en las conexiones IPv4.
+  Las IPv6 salen directo por tu red: no se cuentan, pero tampoco se cortan.
 
 
 Software incluido: sing-box (GPL-3.0, código en github.com/SagerNet/sing-box),

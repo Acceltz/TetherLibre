@@ -59,4 +59,10 @@ Registrar-Modulo @{
     tareas = @(@{ cada = 1; hacer = { $cronT = [Diagnostics.Stopwatch]::StartNew(); Aplicar-Torrents $false; Cronometrar 'Aplicar-Torrents' $cronT } })
     estado = { [ordered]@{ torrent = $E.torrent } }
     ajustes = { param($cuerpo) if ($null -ne $cuerpo.torrent) { $null = Aplicar-Torrents $true } }
+    # Las de «sin red hasta mañana» solo las quita TetherLibre: si quedaran al cerrarlo, el programa seguiría sin red todos los
+    # días. Al abrir se vuelven a poner si hacen falta. Las que el usuario pidió fijas (red local, entrantes) se quedan.
+    parar = {
+        if ($E.relanzar -or [double]$Ajustes.torrent.limite -le 0) { return }
+        @(Get-NetFirewallRule -Group $GrupoTorrent -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'TetherLibreT-tope-*' }) | ForEach-Object { Remove-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue }
+    }
 }

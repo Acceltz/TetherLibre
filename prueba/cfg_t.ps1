@@ -10,6 +10,7 @@ foreach ($mf in @(Get-ChildItem /home/claude/kit/TetherLibre/scripts/modulos/*.p
 $Ses.usuario = Aleatorio 12; $Ses.clave = Aleatorio 24; $Ses.api = Aleatorio 32
 $PuertoNcsi = 51234
 $Ajustes = @{ discreto = $true; dns = 'cloudflare'; bloqueadas = @('OneDrive.exe'); quicTcp = $true; torrentCel = $false }
+New-Item -ItemType Directory -Force $DirDatos | Out-Null
 Escribir-Texto /tmp/c1.json (Config-PC 'celular')
 $Ajustes = @{ discreto = $false; dns = 'quad9'; bloqueadas = @(); torrentCel = $true }
 Escribir-Texto /tmp/c2.json (Config-PC 'celular')

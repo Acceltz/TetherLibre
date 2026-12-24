@@ -31,7 +31,7 @@ $DirConsumo = Join-Path $DirDatos 'consumo'
 $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
-$VersionApp = '2026.12.04.1'
+$VersionApp = '2026.12.24.1'
 $RevServidor = '10w'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
@@ -78,7 +78,7 @@ $Proc = @{ cel = $null; pc = $null; push = $null; modo = $null; inicioPc = [date
 $Ses  = @{ usuario = $null; clave = $null; api = $null }
 $T    = @{ ultU = $null; ultD = $null; ultT = (Get-Date); sesU = 0.0; sesD = 0.0; celU = 0.0; celD = 0.0; guardar = (Get-Date).AddSeconds(30) }
 $E    = @{ ultimoError = ''; diag = [datetime]::MinValue; conns = @{}; snap = @(); serie = (New-Object Collections.ArrayList); salir = $false; expuesto = $null; expT = [datetime]::MinValue
-           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; wintunLimpio = $false; wintun = @(); medicion = ''; monIPv6 = $false; monRed = ''; apiLista = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
+           red = ''; redT = [datetime]::MinValue; monitorEspera = [datetime]::MinValue; adbListo = $false; adbPrevio = $false; rutaExacta = $false; tunFallos = 0; wintunLimpio = $false; wintun = @(); medicion = ''; listasT = $null; apiLista = $false; apiFallos = 0; apiVista = $false; quiereGuardado = $false; apiProx = [datetime]::MinValue; redAppsPend = $false; ventanaLogT = [datetime]::MinValue; adbReiniciando = $false; usbBloqueando = $false; usbSolo = $false; usbError = ''; usbEspera = [datetime]::MinValue; bloqueoTun = [datetime]::MinValue; tunMsg = ''
            serieApps = (New-Object Collections.ArrayList); connProto = @{}; connApp = @{}; tablaPuertos = @{}; nombresPid = @{}; tablaPuertosT = [datetime]::MinValue
            ultimoContacto = [DateTime]::UtcNow.AddSeconds(60); pendientes = @(); actError = ''; confirmacion = $null; cargando = 0; relanzar = $false; reabrir = $false }
 $Datos = @{ sesion = @{}; dia = $null }
@@ -86,6 +86,7 @@ $Datos = @{ sesion = @{}; dia = $null }
 $Modulos = [ordered]@{}; $ModulosFallidos = [ordered]@{}; $ModuloCargando = ''
 # Tipos de archivo que sirve el panel (ui\ y sus subcarpetas).
 $TiposUI = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml'; '.png' = 'image/png' }
+$ListasTunel = @('bloqueos', 'sin-celular', 'juegos', 'torrents')   # archivos lista-*.json que sing-box relee solo (Escribir-Listas)
 $E.bloqueoLimite = @{}; $E.serieSal = New-Object Collections.ArrayList; $E.alertas = New-Object Collections.ArrayList; $E.alertaId = 0; $E.avisosLimite = @{}; $E.malVistos = @{}; $E.wifiAbierta = @{}
 $AppsConocidas = @{}
 # Historial: los días anteriores se leen en segundo plano y quedan sumados por periodo; resumen.json guarda los totales de cada día.
@@ -135,7 +136,7 @@ $CelApps = [hashtable]::Synchronized(@{ activo = $false; serial = ''; base = $nu
 # Prioridad del juego (regulador entre sing-box y el canal USB).
 $Prio = [hashtable]::Synchronized(@{ puente = $null; juego = $null; nombre = $null; ipJuego = $null; visto = $null; activoDesde = $null; limD = 0; limU = 0; usoD = 0; usoU = 0
     base = $null; actual = $null; recortes = 0; cambioT = $null; cuentaT = $null; cuentaD = 0; cuentaU = 0; error = ''; errorTipo = ''; ahorro = ''; ahorroPuesto = $false
-    ahorroFalla = $false; prueba = $null; pruebaOk = $null; pruebaError = ''; capGuardada = $null; ahorroT = $null; fallo = ''
+    ahorroFalla = $false; prueba = $null; pruebaOk = $null; pruebaError = ''; capGuardada = $null; ahorroT = $null; fallo = ''; altas = (New-Object Collections.ArrayList); pausa = 0; pausaT = $null
     partidaDesde = $null; partidaJuego = $null; partidaPrio = $false; regT = $null; pp = (New-Object Collections.ArrayList) })
 $ArchPartidas = Join-Path $DirDiag 'partidas.csv'
 # Dos redes (celular + Wi-Fi o cable): el juego va por la más estable y las demás apps por la otra.
@@ -804,13 +805,58 @@ function Limite-Valido($l) {
     return $o
 }
 
-function Reglas-Bloqueo {
+# Lo que cambia con el uso (bloqueos, límites, juegos y torrents) va en listas aparte ($ListasTunel) que sing-box relee solo
+# al cambiar el archivo: rehacer el túnel por cada cambio cortaba las conexiones de todos los programas.
+function Ruta-Lista([string]$n) { return (Join-Path $DirDatos "lista-$n.json") }
+function Escribir-Listas {
+    # Devuelve si cambió alguna. Se escribe encima (no se reemplaza el archivo): es lo que sing-box vigila; si lo lee a medias
+    # sigue con la lista anterior y lo vuelve a leer al terminar.
+    $bloq = New-Object Collections.ArrayList
     # Dominios que el usuario bloqueó (y sus subdominios): se rechazan con cualquier red mientras TetherLibre está abierto.
-    $d = @($Ajustes.dominiosBloq | Where-Object { $_ -and (Dominio-Valido ([string]$_)) })
-    if ($d.Count -gt 0) { @{ domain_suffix = $d; action = 'reject' } }
+    $d = [object[]]@($Ajustes.dominiosBloq | Where-Object { $_ -and (Dominio-Valido ([string]$_)) })
+    if ($d.Count) { [void]$bloq.Add(@{ domain_suffix = $d }) }
     # IP bloqueadas en el cortafuegos: también se rechazan en el túnel (con el celular la conexión la abre sing-box, no el programa).
-    $ips = @($E.ipsBloq | Where-Object { $_ } | ForEach-Object { if ($_ -match ':') { "$_/128" } else { "$_/32" } })
-    if ($ips.Count -gt 0) { @{ ip_cidr = [object[]]$ips; action = 'reject' } }
+    $ips = [object[]]@($E.ipsBloq | Where-Object { $_ } | ForEach-Object { if ($_ -match ':') { "$_/128" } else { "$_/32" } })
+    if ($ips.Count) { [void]$bloq.Add(@{ ip_cidr = $ips }) }
+    $l = @{ 'sin-celular' = @(Programas-SinCelular); juegos = @(Programas-Juego); torrents = @(Programas-Torrent) }
+    $cambio = $false
+    foreach ($n in $ListasTunel) {
+        $r = if ($n -eq 'bloqueos') { $bloq.ToArray() } elseif ($l[$n].Count) { [object[]]@(@{ process_name = [object[]]$l[$n] }) } else { [object[]]@() }
+        $txt = ConvertTo-Json -InputObject ([ordered]@{ version = 3; rules = [object[]]@($r | Where-Object { $_ }) }) -Depth 5 -Compress
+        $f = Ruta-Lista $n
+        if (-not (Test-Path -LiteralPath $f) -or [IO.File]::ReadAllText($f) -ne $txt) { [IO.File]::WriteAllText($f, $txt, $Utf8); $cambio = $true }
+    }
+    return $cambio
+}
+function Programas-SinCelular { return @(@($Ajustes.bloqueadas) + @($E.bloqueoLimite.Keys) | Where-Object { $_ } | Select-Object -Unique) }
+function Programas-Juego { return @(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ -and @($Ajustes.noJuegos) -notcontains $_ } | Select-Object -Unique) }
+function Aplicar-Listas {
+    # Un bloqueo, un límite o un juego cambiado: se guarda y sing-box lo toma sin cortar nada más. Lo recién bloqueado que
+    # seguía abierto lo corta Cortar-Bloqueadas.
+    Guardar-Ajustes; Refrescar-Listas
+}
+function Refrescar-Listas {
+    # También cada 10 s (Revisar-Limites): un programa de torrents que se abrió después del túnel, o una lista que no se pudo
+    # escribir (un antivirus la tenía abierta).
+    try { if ($Proc.pc -and (Escribir-Listas)) { $E.listasT = Get-Date } }
+    catch { Evento 'aviso' "No se pudo escribir una lista de bloqueos (se reintenta en 10 s): $($_.Exception.Message)" }
+}
+function Cortar-Bloqueadas {
+    # Durante los 6 s que siguen a un cambio de las listas, en cada medición: cierra lo que ya no debe estar abierto.
+    if (-not $E.listasT) { return }
+    $seg = ((Get-Date) - $E.listasT).TotalSeconds; if ($seg -lt 1) { return }
+    $sc = @(if ($Proc.modo -eq 'celular') { Programas-SinCelular; if ($Ajustes.torrentCel -eq $false -and -not $Red2.iface) { Programas-Torrent } }); $nuevas = 0
+    foreach ($x in @($E.snap)) {
+        $fija = (@($E.ipsBloq) -contains $x.ip) -or ($x.salida -eq 'celular' -and $x.visto -and $sc -contains $x.app)
+        if (-not $fija -and -not (Destino-Bloqueado ([string]$x.host) ([string]$x.ip))) { continue }
+        # Solo delata que sing-box no tomó la lista una que se abrió bastante después de escribirla.
+        $ini = [DateTimeOffset]::MinValue
+        if ($fija -and [DateTimeOffset]::TryParse(([string]$x.inicio -replace '(\.\d{7})\d+', '$1'), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$ini) -and ($ini.LocalDateTime - $E.listasT).TotalSeconds -gt 3) { $nuevas++ }
+        try { [void](Clash 'DELETE' "/connections/$($x.id)") } catch { }
+    }
+    if ($seg -lt 6) { return }
+    $E.listasT = $null
+    if ($nuevas) { Evento 'aviso' 'El túnel no tomó un bloqueo nuevo: se rehace la conexión'; Reaplicar }
 }
 function Sincronizar-Bloqueos([bool]$forzar) {
     # Lee las reglas de TetherLibre del cortafuegos (también las que el usuario quitó o apagó en Windows) y, si cambiaron las
@@ -827,7 +873,7 @@ function Aplicar-Reglas($sal) {
     # ninguna IP. Al releer las reglas, la lista de puertos expuestos se vuelve a armar (puede haber un puerto recién cerrado).
     $r = [object[]]$sal.reglas; $E.reglasFw = $r; $E.expuesto = $null
     $ips = @($r | Where-Object { $_.activa -and $_.nombre -match '^TetherLibre · bloquear (\S+) \(salida\)$' } | ForEach-Object { $x = $null; if ([Net.IPAddress]::TryParse(($_.nombre -replace '^TetherLibre · bloquear (\S+) \(salida\)$', '$1'), [ref]$x)) { $x.ToString() } } | Sort-Object -Unique)
-    if ((@($E.ipsBloq) -join ',') -ne ($ips -join ',')) { $E.ipsBloq = $ips; if ($Proc.pc) { Reaplicar } }
+    if ((@($E.ipsBloq) -join ',') -ne ($ips -join ',')) { $E.ipsBloq = $ips; Aplicar-Listas }
 }
 function Bloqueo-Activo([string]$clave) {
     # La regla de TetherLibre para ese programa, IP o puerto existe y está encendida en el cortafuegos.
@@ -846,34 +892,34 @@ function Destino-Bloqueado([string]$h, [string]$ip) {
 function Config-PC([string]$modo) {
     $api = @{ clash_api = @{ external_controller = "127.0.0.1:$PuertoApi"; secret = $Ses.api; access_control_allow_origin = @($OrigenUI) } }
     $PuertosMedir.Clear()
+    $null = Escribir-Listas
+    $listas = [object[]]@($ListasTunel | ForEach-Object { @{ type = 'local'; tag = $_; format = 'source'; path = (Ruta-Lista $_) } })
     if ($modo -eq 'monitor') {
         $Red2.aplicado = @{}; $Red2.appSel = @()
         # Solo observar: todo sale por la red normal del PC (Wi-Fi o cable) y el DNS no se toca. Con el regulador del Wi-Fi,
         # las descargas pasan por el selector «masivo», que en partida las manda al regulador; el juego, el UDP y el ping van
         # siempre directo.
-        $entradas = @(); $salidas = @(@{ type = 'direct'; tag = 'directo' }); $reglas = @(@{ action = 'sniff' }, @{ ip_cidr = $RangoTun; action = 'reject' }) + @(Reglas-Bloqueo); $final = 'directo'
+        $entradas = @(); $salidas = @(@{ type = 'direct'; tag = 'directo' }); $reglas = @(@{ action = 'sniff' }, @{ ip_cidr = $RangoTun; action = 'reject' }, @{ rule_set = 'bloqueos'; action = 'reject' }); $final = 'directo'
         if ($Prio.puenteWifi) {
             $entradas = @(@{ type = 'socks'; tag = 'hacia-wifi'; listen = '127.0.0.1'; listen_port = $PuertoWifiReg; users = @(@{ username = $Ses.usuario; password = $Ses.clave }) })
             $salidas += @{ type = 'socks'; tag = 'wifi-regulado'; server = '127.0.0.1'; server_port = $Prio.puenteWifi.Puerto; version = '5'; username = $Ses.usuario; password = $Ses.clave; udp_over_tcp = $true }
             $defM = 'directo'
             $salidas += @{ type = 'selector'; tag = 'masivo'; outbounds = @('directo', 'wifi-regulado'); default = $defM; interrupt_exist_connections = $false }
             $Red2.aplicado = @{ masivo = $defM }
-            $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ -and @($Ajustes.noJuegos) -notcontains $_ } | Select-Object -Unique)
             # QUIC y torrents son UDP pero son descargas: van con lo demás (al regulador en partida).
-            $tp = [object[]]@(Programas-Torrent)
             $reglas = @(@{ inbound = 'hacia-wifi'; action = 'route'; outbound = 'directo' }) + $reglas + @(@{ network = 'icmp'; action = 'route'; outbound = 'directo' },
-                @{ process_name = $jg; action = 'route'; outbound = 'directo' }, @{ network = 'udp'; port = 443; action = 'route'; outbound = 'masivo' }, @{ protocol = 'bittorrent'; action = 'route'; outbound = 'masivo' }) +
-                @($(if ($tp.Count) { @{ process_name = $tp; action = 'route'; outbound = 'masivo' } })) + @(@{ network = 'udp'; action = 'route'; outbound = 'directo' })
+                @{ rule_set = 'juegos'; action = 'route'; outbound = 'directo' }, @{ network = 'udp'; port = 443; action = 'route'; outbound = 'masivo' }, @{ protocol = 'bittorrent'; action = 'route'; outbound = 'masivo' },
+                @{ rule_set = 'torrents'; action = 'route'; outbound = 'masivo' }, @{ network = 'udp'; action = 'route'; outbound = 'directo' })
             $final = 'masivo'
         }
         $cfg = [ordered]@{
             log = @{ level = 'warn'; timestamp = $true }
-            # IPv6 solo si funciona en esta red (Probar-IPv6): el túnel acepta la conexión antes de salir, así que con IPv6
-            # roto el programa no pasa a IPv4 y se queda sin internet.
-            inbounds = @(@(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @(@('172.19.0.1/30') + @(if ($E.monIPv6) { 'fdfe:dcba:9876::1/126' })); mtu = 9000
+            # Solo IPv4: el túnel acepta la conexión antes de salir, así que si el IPv6 de la red falla el programa no pasa a
+            # IPv4 y se queda sin internet. El IPv6 sigue por la red normal de Windows (sin medir ni bloquear).
+            inbounds = @(@(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30'); mtu = 9000
                             auto_route = $true; strict_route = $false; dns_mode = 'disabled'; stack = 'mixed'; udp_timeout = '1m' }) + $entradas)
             outbounds = $salidas
-            route = [ordered]@{ rules = $reglas; final = $final; auto_detect_interface = $true; find_process = $true }
+            route = [ordered]@{ rule_set = $listas; rules = $reglas; final = $final; auto_detect_interface = $true; find_process = $true }
             experimental = $api
         }
         return (ConvertTo-Json -InputObject $cfg -Depth 10)
@@ -883,14 +929,15 @@ function Config-PC([string]$modo) {
     [void]$reglas.Add(@{ action = 'sniff' })
     [void]$reglas.Add(@{ protocol = 'dns'; action = 'hijack-dns' })
     [void]$reglas.Add(@{ ip_cidr = $RangoTun; action = 'reject' })
+    # Con una segunda red (Wi-Fi o cable), sus salidas (más abajo).
+    $alt = if ($Ajustes.dosRedes -and $Modulos.Contains('prioridad')) { Red-Alterna } else { $null }
+    $tagW = if ($alt -and $Prio.puenteWifi) { 'wifi-regulado' } else { 'wifi' }
+    [void]$reglas.Add(@{ rule_set = 'bloqueos'; action = 'reject' })
+    # Bloqueados solo con los datos del celular (a mano o por su límite del día): con una segunda red salen por ella.
+    [void]$reglas.Add($(if ($alt) { @{ rule_set = 'sin-celular'; action = 'route'; outbound = $tagW } } else { @{ rule_set = 'sin-celular'; action = 'reject' } }))
     # QUIC (HTTP/3 por UDP 443) viaja dentro del canal USB, que es TCP: se corta y se vuelve lento. Al rechazarlo, el navegador
     # y los programas usan HTTPS normal por TCP, que pasa por el canal de forma estable.
     if ($Ajustes.quicTcp) { [void]$reglas.Add(@{ network = 'udp'; port = 443; action = 'reject' }) }
-    $bloq = @(@($Ajustes.bloqueadas) + @($E.bloqueoLimite.Keys) | Where-Object { $_ } | Select-Object -Unique)
-    if ($bloq.Count -gt 0) { [void]$reglas.Add(@{ process_name = $bloq; action = 'reject' }) }
-    foreach ($x in @(Reglas-Bloqueo)) { [void]$reglas.Add($x) }
-    # Con una segunda red (Wi-Fi o cable), sus salidas (más abajo).
-    $alt = if ($Ajustes.dosRedes -and $Modulos.Contains('prioridad')) { Red-Alterna } else { $null }
     # Otro túnel puede ser otro celular, SIM o Wi-Fi: se vuelve a ver si cada red responde ping.
     $Red2.respondiocelular = $false; $Red2.respondiowifi = $false
     $Red2.iface = if ($alt) { $alt.nombre } else { $null }; $Red2.red = if ($alt) { $alt.red } else { '' }; $Red2.tipo = if ($alt) { $alt.tipo } else { '' }
@@ -903,7 +950,8 @@ function Config-PC([string]$modo) {
         [void]$reglas.Add(@{ inbound = "medir-$($par[0])"; action = 'route'; outbound = $par[1] })
     }
     if ($Ajustes.discreto) {
-        [void]$reglas.Add(@{ domain_suffix = $Discretos; action = 'reject' })
+        # Lo que el modo discreto no deja gastar por el celular sale por la segunda red, si hay.
+        [void]$reglas.Add($(if ($alt) { @{ domain_suffix = $Discretos; action = 'route'; outbound = $tagW } } else { @{ domain_suffix = $Discretos; action = 'reject' } }))
         # La prueba de internet de Windows (HTTP sin cifrar a msftconnecttest) se contesta en el PC: no sale por el celular.
         if ($PuertoNcsi) { [void]$reglas.Add([ordered]@{ domain = $DominiosNcsi; action = 'route'; outbound = 'local'; override_address = '127.0.0.1'; override_port = $PuertoNcsi }) }
     }
@@ -911,9 +959,10 @@ function Config-PC([string]$modo) {
     # cambia el motor según cuál red sea más estable (Revisar-Redes). Los torrents van por «descarga»: el Wi-Fi o cable (la red
     # rápida) y, si se cae, el celular (salvo que el usuario no los permita por el celular).
     if ($Ajustes.torrentCel -eq $false -and -not $alt) {
-        [void]$reglas.Add(@{ protocol = 'bittorrent'; action = 'reject' })
+        # Por UDP sing-box confunde con BitTorrent el saludo de WireGuard y otros paquetes: solo se rechaza lo reconocido por TCP.
+        [void]$reglas.Add(@{ protocol = 'bittorrent'; network = 'tcp'; action = 'reject' })
         # El BitTorrent cifrado no se reconoce por su contenido: los programas de torrent se rechazan también por su nombre.
-        $tp = [object[]]@(Programas-Torrent); if ($tp.Count) { [void]$reglas.Add(@{ process_name = $tp; action = 'reject' }) }
+        [void]$reglas.Add(@{ rule_set = 'torrents'; action = 'reject' })
     }
     # Dos salidas al mismo canal del celular: la directa (juegos, UDP y DNS) y la que pasa por el regulador (lo demás).
     $directo = @{ type = 'socks'; tag = 'celular-directo'; server = '127.0.0.1'; server_port = $PuertoCanal; version = '5'
@@ -924,9 +973,7 @@ function Config-PC([string]$modo) {
     $optJ = @('celular-directo'); $optM = @('celular'); $aTorrent = 'masivo'
     if ($alt) { [void]$salidas.Add(@{ type = 'direct'; tag = 'wifi'; bind_interface = $alt.nombre }); $optJ += 'wifi'; $optM += 'wifi'; $aTorrent = 'descarga' }
     # Las demás apps y los torrents salen por el Wi-Fi a través de su regulador (entrada interna «hacia-wifi»).
-    $tagW = 'wifi'
     if ($alt -and $Prio.puenteWifi) {
-        $tagW = 'wifi-regulado'
         [void]$salidas.Add(@{ type = 'socks'; tag = 'wifi-regulado'; server = '127.0.0.1'; server_port = $Prio.puenteWifi.Puerto; version = '5'
                               username = $Ses.usuario; password = $Ses.clave; udp_over_tcp = $true })
         [void]$entradas.Add(@{ type = 'socks'; tag = 'hacia-wifi'; listen = '127.0.0.1'; listen_port = $PuertoWifiReg; users = @(@{ username = $Ses.usuario; password = $Ses.clave }) })
@@ -936,13 +983,14 @@ function Config-PC([string]$modo) {
     $Red2.tagWifiM = $tagW
     $defJ = if ($alt -and $Red2.juego -eq 'wifi') { 'wifi' } else { 'celular-directo' }
     $defM = if ($alt -and $Red2.masivo -eq 'wifi') { $tagW } else { 'celular' }
+    [void]$salidas.Add(@{ type = 'selector'; tag = 'dns'; outbounds = $optJ; default = 'celular-directo'; interrupt_exist_connections = $true })
     [void]$salidas.Add(@{ type = 'selector'; tag = 'juego'; outbounds = $optJ; default = $defJ; interrupt_exist_connections = $false })
     [void]$salidas.Add(@{ type = 'selector'; tag = 'masivo'; outbounds = $optM; default = $defM; interrupt_exist_connections = $false })
     $defD = if ($alt -and $Red2.descarga -eq 'celular' -and $Ajustes.torrentCel -ne $false) { 'celular' } else { $tagW }
     if ($alt) { [void]$salidas.Add(@{ type = 'selector'; tag = 'descarga'; outbounds = @($tagW, 'celular'); default = $defD; interrupt_exist_connections = $false }) }
     [void]$salidas.Add(@{ type = 'direct'; tag = 'local' })
-    $Red2.aplicado = @{ juego = $defJ; masivo = $defM; descarga = $defD }
-    $jg = [object[]]@(@($ProcesosJuego.Keys) + @($Ajustes.juegos) | Where-Object { $_ -and @($Ajustes.noJuegos) -notcontains $_ } | Select-Object -Unique)
+    $Red2.aplicado = @{ dns = 'celular-directo'; juego = $defJ; masivo = $defM; descarga = $defD }
+    $jg = @(Programas-Juego)
     # Red elegida por el usuario para programas concretos (Aplicaciones › acciones), antes que juego, QUIC y torrents. Con
     # una sola red no hay nada que elegir. Va por selectores propios: si la red elegida se cae, Revisar-Redes los pasa a la
     # otra. Un juego usa la vía directa (sin regulador) de la red elegida.
@@ -968,23 +1016,24 @@ function Config-PC([string]$modo) {
             }
         }
     }
-    [void]$reglas.Add(@{ process_name = $jg; action = 'route'; outbound = 'juego' })
+    [void]$reglas.Add(@{ rule_set = 'juegos'; action = 'route'; outbound = 'juego' })
     # QUIC y torrents son UDP pero son descargas: van con lo demás (o por la otra red).
     [void]$reglas.Add(@{ network = 'udp'; port = 443; action = 'route'; outbound = 'masivo' })
     [void]$reglas.Add(@{ protocol = 'bittorrent'; action = 'route'; outbound = $aTorrent })
-    $tp = [object[]]@(Programas-Torrent); if ($tp.Count) { [void]$reglas.Add(@{ process_name = $tp; action = 'route'; outbound = $aTorrent }) }
+    [void]$reglas.Add(@{ rule_set = 'torrents'; action = 'route'; outbound = $aTorrent })
     [void]$reglas.Add(@{ network = 'udp'; action = 'route'; outbound = 'juego' })
     $cfg = [ordered]@{
         log = @{ level = 'warn'; timestamp = $true }
         dns = [ordered]@{
-            servers = @(@{ type = 'https'; tag = 'dns-remoto'; server = $d.ip; tls = @{ enabled = $true; server_name = $d.nombre }; detour = 'celular-directo' })
+            # Por su propio selector: el celular y, si se queda sin datos, la otra red (Revisar-Redes).
+            servers = @(@{ type = 'https'; tag = 'dns-remoto'; server = $d.ip; tls = @{ enabled = $true; server_name = $d.nombre }; detour = 'dns' })
             final = 'dns-remoto'; strategy = 'ipv4_only'; reverse_mapping = $true
         }
         # La red de la casa (router, Chromecast, impresoras, otros equipos) no pasa por el celular: se sigue usando directo.
         inbounds = @(@(@{ type = 'tun'; tag = 'tun-entrada'; interface_name = 'TetherLibre'; address = @('172.19.0.1/30'); mtu = 9000
                         auto_route = $true; strict_route = $true; stack = 'mixed'; route_exclude_address = $RedesLocales }) + @($entradas))
         outbounds = $salidas.ToArray()
-        route = [ordered]@{ rules = $reglas.ToArray(); final = 'masivo'; find_process = $true; default_domain_resolver = 'dns-remoto' }
+        route = [ordered]@{ rule_set = $listas; rules = $reglas.ToArray(); final = 'masivo'; find_process = $true; default_domain_resolver = 'dns-remoto' }
         experimental = $api
     }
     return (ConvertTo-Json -InputObject $cfg -Depth 10)
@@ -993,11 +1042,11 @@ function Config-PC([string]$modo) {
 function Iniciar-PC([string]$modo) {
     if (-not (Verificar-Paquete 'win')) { throw 'sing-box.exe no pasó la verificación de integridad.' }
     $ruta = Join-Path $DirDatos "pc-$modo.json"
-    if ($modo -eq 'celular') { $E.redAppsPend = $false }
+    $E.redAppsPend = $false
     Iniciar-Puente $modo
     Escribir-Texto $ruta (Config-PC $modo)
     $Proc.modo = $modo; $Proc.inicioPc = Get-Date
-    $Proc.pc = $null; $E.apiLista = $false; $E.apiProx = [datetime]::MinValue
+    $Proc.pc = $null; $E.apiLista = $false; $E.apiFallos = 0; $E.apiVista = $false; $E.apiProx = [datetime]::MinValue
     # En Windows, en su propio grupo para poder cerrarlo con Ctrl+Break (Detener-PC); si no se puede, como antes.
     if ($TrabajoListo -and $IsWindows -ne $false) {
         $id = 0; try { $id = [TrabajoTL]::Lanzar($SbExe, "run -c `"$ruta`"", $Raiz, (Join-Path $DirLog 'pc.log'), (Join-Path $DirLog 'pc-errores.log')) } catch { }
@@ -1116,6 +1165,11 @@ function Detener-Todo {
 
 function Reaplicar {
     Guardar-Ajustes
+    # En plena partida (o con Modo juego puesto) no se rehace: sacaría al jugador. Paso lo aplica cuando termine.
+    if ($Prio.partidaDesde -and $Proc.pc -and -not ($Proc.modo -eq 'monitor' -and -not $Ajustes.monitoreo)) {
+        if (-not $E.redAppsPend) { Evento 'info' 'El cambio se aplica al terminar la partida (o al salir de Modo juego), para no cortar la conexión' }
+        $E.redAppsPend = $true; return
+    }
     if ($S.fase -eq 'conectado') { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Aplicando los ajustes' }
     elseif ($Proc.modo -eq 'monitor' -and $Ajustes.monitoreo) { Detener-PC; $E.monitorEspera = [datetime]::MinValue }
     # Túnel del celular a medio reconectar: «canal» lo reusaría con la configuración vieja (un bloqueo nuevo no se
@@ -1227,8 +1281,8 @@ function Medir {
     # Sin sing-box, o mientras arranca, Windows tarda hasta 2 s en rechazar la conexión: se reintenta cada 3 s, no en cada vuelta.
     if (-not $Proc.pc -or $Proc.pc.HasExited) { $E.apiLista = $false; return }
     if (-not $E.apiLista -and (Get-Date) -lt $E.apiProx) { return }
-    try { $snap = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { $E.apiLista = $false; $E.apiProx = (Get-Date).AddSeconds(3); return }
-    $E.apiLista = $true
+    try { $snap = (Clash 'GET' '/connections') | ConvertFrom-Json } catch { $E.apiLista = $false; $E.apiFallos++; $E.apiProx = (Get-Date).AddSeconds(3); return }
+    $E.apiLista = $true; $E.apiVista = $true; $E.apiFallos = 0
     # Lo medido con los contadores de Windows no se mezcla con lo del túnel en la misma gráfica.
     if ($E.medicion -ne 'tunel') { $E.serie.Clear(); $E.serieApps.Clear(); $E.medicion = 'tunel' }
     Asegurar-Dia
@@ -1320,7 +1374,7 @@ function Medir {
         $su += $du; $sd += $dd
         $nuevo[$id] = @{ u = $u; d = $d }
         [void]$lista.Add([ordered]@{ id = $id; app = $nombre; ruta = $ruta; host = $destino; ip = $ip
-            puerto = $pto; red = $red; u = $u; d = $d; inicio = [string]$c.start; proto = $proto; origen = [string]$c.metadata.sourcePort; cliente = $(if ($pi) { $pi.c } else { '' }) })
+            puerto = $pto; red = $red; u = $u; d = $d; inicio = [string]$c.start; proto = $proto; salida = $sal; visto = [bool]$c.metadata.processPath; origen = [string]$c.metadata.sourcePort; cliente = $(if ($pi) { $pi.c } else { '' }) })
     }
     $E.conns = $nuevo; $E.snap = $lista; $E.connProto = $protoNuevo; $E.connApp = $appNuevo
     $tu = [double]$snap.uploadTotal; $td = [double]$snap.downloadTotal
@@ -1352,6 +1406,7 @@ function Medir {
     while ($E.serieApps.Count -gt 300) { $E.serieApps.RemoveAt(0) }
     while ($E.serie.Count -gt 180) { $E.serie.RemoveAt(0) }
     if ($ahora -ge $T.guardar) { Guardar-Dia; $T.guardar = $ahora.AddSeconds(90) }
+    Cortar-Bloqueadas
 }
 
 # ======================= Historial =======================
@@ -1675,8 +1730,12 @@ function Revisar-Limites {
             Alerta 'aviso' "$k llegó a su límite de $($Ajustes.limitesApp[$k]) MB con los datos del celular: queda bloqueado en el celular hasta mañana." "apps?buscar=$([uri]::EscapeDataString($k))"
         }
     }
-    foreach ($k in @($E.bloqueoLimite.Keys)) { if ($E.bloqueoLimite[$k] -ne $hoyF -or -not $Ajustes.limitesApp.ContainsKey($k)) { $E.bloqueoLimite.Remove($k); $cambio = $true } }
-    if ($cambio -and $S.fase -eq 'conectado') { Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Aplicando los límites por aplicación' }
+    # Se desbloquea al otro día, al quitar el límite o al subirlo por encima de lo usado.
+    foreach ($k in @($E.bloqueoLimite.Keys)) {
+        $x = $Datos.dia.appsCel[$k]; $usado = if ($x) { ([double]$x.u + [double]$x.d) / $mb } else { 0 }
+        if ($E.bloqueoLimite[$k] -ne $hoyF -or -not $Ajustes.limitesApp.ContainsKey($k) -or $usado -lt [double]$Ajustes.limitesApp[$k]) { $E.bloqueoLimite.Remove($k); $cambio = $true }
+    }
+    if ($cambio) { Aplicar-Listas } else { Refrescar-Listas }
 }
 function Ruta-App([string]$app, [string]$ruta) {
     # Ruta del programa: la que registró el monitoreo o la del proceso abierto.
@@ -1812,7 +1871,7 @@ function Accion($c) {
             if ($acc -eq 'bloquear-dominio') { if ($l.Count -ge 300) { throw 'Límite de 300 dominios.' }; $l += $d }
             $Ajustes.dominiosBloq = $l
             Evento 'info' "$d $(if ($acc -eq 'bloquear-dominio') { 'bloqueado (con sus subdominios)' } else { 'desbloqueado' })"
-            Reaplicar
+            Aplicar-Listas
             return @{ ok = $true }
         }
         'terminar' {
@@ -1881,8 +1940,8 @@ function Accion($c) {
             $cambiaRuta = (@($Ajustes.juegos) -join '|') -ne ($l -join '|') -or $ProcesosJuego.ContainsKey($app)
             $Ajustes.juegos = [object[]]$l; $Ajustes.noJuegos = [object[]]$n
             Evento 'info' "$app $(switch ($acc) { 'marcar-juego' { 'marcado como juego: tiene prioridad en la red' } 'desmarcar-juego' { 'ya no está marcado como juego' } 'no-es-juego' { 'marcado como «no es juego»: no se toma como partida' } default { 'vuelve a poder tomarse como juego' } })"
-            # El túnel se rehace solo si cambia por dónde va el programa (juegos marcados o de la lista conocida).
-            if ($cambiaRuta) { Reaplicar } else { Guardar-Ajustes }
+            # El túnel se rehace solo si el programa tiene una red elegida (su vía depende de si es juego).
+            if ($cambiaRuta -and $Proc.modo -eq 'celular' -and $Red2.iface -and $Ajustes.redApps.ContainsKey($app)) { Reaplicar } else { Aplicar-Listas }
             return @{ ok = $true }
         }
         default { throw 'Acción no válida.' }
@@ -1895,8 +1954,10 @@ function Accion($c) {
 function Programas-Torrent {
     $t = @{}
     if ($Datos.dia) { foreach ($k in @($Datos.dia.apps.Keys)) { if ($k -match $NombresTorrent) { $t[$k] = 1 } } }
-    foreach ($x in @(if ($Datos.dia) { $Datos.dia.conv.Values })) {
-        if ($x.p -ne 'bittorrent') { continue }
+    # Solo lo reconocido por TCP («tcp|ip|puerto»): por UDP cualquier paquete parecido (una VPN, un juego) pasaba por torrent y
+    # el programa quedaba tratado así todo el día.
+    foreach ($ck in @(if ($Datos.dia) { $Datos.dia.conv.Keys })) {
+        $x = $Datos.dia.conv[$ck]; if ($x.p -ne 'bittorrent' -or $ck -notlike 'tcp|*') { continue }
         foreach ($a in @($x.apps)) { if ((Nombre-Valido $a) -and -not (Protegido $a) -and $a -notmatch '(?i)^(brave|chrome|firefox|msedge|opera|vivaldi)\.exe$') { $t[$a] = 1 } }
     }
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) { if ("$($p.Name).exe" -match $NombresTorrent) { $t["$($p.Name).exe"] = 1 } }
@@ -2556,6 +2617,22 @@ namespace TetherLibre {
         private long tasa;
         // Bytes por segundo; 0 = sin límite.
         public long Tasa { get { return Interlocked.Read(ref tasa); } set { Interlocked.Exchange(ref tasa, value < 0 ? 0 : value); } }
+        private double libres = 65536;
+        private long ultimoL = Stopwatch.GetTimestamp();
+        // ¿Pueden pasar n bytes de una conexión recién abierta sin hacer fila? Hasta la mitad de la velocidad permitida: así las
+        // páginas abren aunque haya muchas descargas, el total no pasa del límite y las descargas siguen avanzando.
+        public bool Libre(int n) {
+            long t = Tasa;
+            if (t <= 0) return true;
+            lock (k) {
+                long ahora = Stopwatch.GetTimestamp();
+                libres = Math.Min(Math.Max(65536.0, t * 0.5), libres + (ahora - ultimoL) * (double)t * 0.5 / Stopwatch.Frequency);
+                ultimoL = ahora;
+                if (libres < n) return false;
+                libres -= n;
+                return true;
+            }
+        }
         // Milisegundos que hay que esperar antes de pasar n bytes (ráfaga máxima de 50 ms).
         public int Tomar(int n) {
             long t = Tasa;
@@ -2626,13 +2703,18 @@ namespace TetherLibre {
         }
         private async Task Copiar(NetworkStream de, NetworkStream a, Socket otro, Cubeta k, bool subida) {
             byte[] buf = new byte[16384];
+            long pasados = 0;
             while (true) {
                 long t = k.Tasa;
                 int pedir = t > 0 ? (int)Math.Min(buf.Length, Math.Max(1024, t / 20)) : buf.Length;
                 int n = await de.ReadAsync(buf, 0, pedir);
                 if (n <= 0) break;
                 int espera = k.Tomar(n);
-                if (espera > 0) await Task.Delay(espera);
+                // Los primeros 64 KB de cada conexión pasan sin hacer fila mientras haya cupo (Libre): si no, con muchas descargas
+                // abrir una página esperaba el turno de todas. La espera va por tramos: al quitar el límite se deja de cumplir.
+                pasados += n;
+                if (espera > 0 && pasados <= 65536 && k.Libre(n)) espera = 0;
+                while (espera > 0 && k.Tasa > 0) { int w = Math.Min(espera, 250); await Task.Delay(w); espera -= w; }
                 await a.WriteAsync(buf, 0, n);
                 if (subida) Interlocked.Add(ref subidos, n); else Interlocked.Add(ref bajados, n);
             }
@@ -2731,18 +2813,23 @@ function Arq([string]$abi) {
     throw "Este celular usa la arquitectura «$abi», que TetherLibre no soporta."
 }
 
+function Api-Muerta {
+    # sing-box trabado: 10 consultas seguidas sin respuesta (unos 30 s) y tampoco contesta la más liviana. Una consulta lenta, o
+    # una lista de conexiones enorme, no es razón para cerrar el túnel: eso corta las conexiones de todo el PC.
+    if ($E.apiFallos -lt 10) { return $false }
+    try { [void](Clash 'GET' '/version'); $E.apiFallos = 0; return $false } catch { return $true }
+}
 function Monitor {
     # Monitoreo con la red normal del PC mientras los datos del celular están apagados.
     if (-not $Ajustes.monitoreo) { return }
     if ($Proc.pc -and -not $Proc.pc.HasExited -and $Proc.modo -eq 'monitor') {
         $edad = ((Get-Date) - $Proc.inicioPc).TotalSeconds
-        if ($E.monRed -and $edad -ge 20) { $ra = Red-Actual; if ($ra -ne $E.monRed -and $ra -ne 'Sin red') { Evento 'info' "Cambió la red ($ra): el monitoreo se reinicia"; Detener-PC; return } }
         if ($E.apiLista -and $edad -ge 20) { Tun-Funciona }
-        # Vivo pero sin responder en 45 s: el adaptador no abrió. Se cierra y se trata como arranque fallido.
-        elseif (-not $E.apiLista -and $edad -ge 45) {
+        # Vivo pero sin responder: el adaptador no abrió o sing-box se trabó. Se cierra y se trata como arranque fallido.
+        elseif (-not $E.apiLista -and $edad -ge 45 -and (Api-Muerta)) {
             $u = Ultimas 'pc-errores.log'; Detener-PC
             if (Revisar-Tun $u) { Evento 'error' $E.tunMsg; $E.monitorEspera = $E.bloqueoTun; return }
-            Evento 'error' "El monitoreo de red no abrió el adaptador en 45 s; se reintenta en 30 s. $u"; $E.monitorEspera = (Get-Date).AddSeconds(30)
+            Evento 'error' "El monitoreo de red $(if ($E.apiVista) { 'dejó de responder' } else { 'no abrió el adaptador en 45 s' }); se reintenta en 30 s. $u"; $E.monitorEspera = (Get-Date).AddSeconds(30)
         }
         return
     }
@@ -2761,44 +2848,10 @@ function Monitor {
     }
     if ($Seg.integridad -eq 'sin revisar') { $Seg.integridad = 'verificada' }
     Detener-PC
-    $E.monIPv6 = [bool](Probar-IPv6); $E.monRed = Red-Actual
     Iniciar-PC 'monitor'
-    Evento 'info' "Monitoreo de red activo ($($E.monRed))$(if (-not $E.monIPv6) { ' · solo IPv4: en esta red IPv6 no funciona o no hay' })"
+    Evento 'info' "Monitoreo de red activo ($(Red-Actual))"
 }
 
-function Probar-IPv6 {
-    # ¿Sale IPv6 por esta red? Sin una dirección IPv6 global no se prueba. Va con el túnel cerrado: con él abierto sing-box
-    # aceptaría la conexión de prueba por su cuenta.
-    $global = $false
-    foreach ($n in @(Interfaces-Red)) {
-        try {
-            if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -like 'TetherLibre*' -or @('Loopback', 'Tunnel') -contains [string]$n.NetworkInterfaceType) { continue }
-            foreach ($a in @($n.GetIPProperties().UnicastAddresses)) {
-                $x = $a.Address
-                if ([string]$x.AddressFamily -eq 'InterNetworkV6' -and -not $x.IsIPv6LinkLocal -and -not $x.IsIPv6SiteLocal -and -not $x.IsIPv6Teredo -and ($x.GetAddressBytes()[0] -band 0xFE) -ne 0xFC) { $global = $true }
-            }
-        } catch { }
-    }
-    if (-not $global) { return $false }
-    return [bool](Conectar-IPv6)
-}
-function Conectar-IPv6 {
-    # Dos destinos a la vez (Cloudflare y Google, puerto 443); basta uno en 2,5 s.
-    $cs = @(); $t = @(); $ok = $false
-    try {
-        foreach ($ip in @('2606:4700:4700::1111', '2001:4860:4860::8888')) {
-            $c = New-Object Net.Sockets.TcpClient([Net.Sockets.AddressFamily]::InterNetworkV6); $cs += $c
-            try { $t += $c.ConnectAsync([Net.IPAddress]::Parse($ip), 443) } catch { }
-        }
-        $hasta = (Get-Date).AddMilliseconds(2500)
-        while ((Get-Date) -lt $hasta) {
-            if (@($t | Where-Object { [string]$_.Status -eq 'RanToCompletion' }).Count) { $ok = $true; break }
-            if (-not @($t | Where-Object { -not $_.IsCompleted }).Count) { break }
-            Start-Sleep -Milliseconds 50
-        }
-    } catch { } finally { foreach ($c in $cs) { try { $c.Close() } catch { } } }
-    return $ok
-}
 
 function Desactivar-Adaptadores($sal, [string[]]$nombres, [bool]$activar, [string]$archivo) {
     # Los que desactiva TetherLibre quedan anotados en $archivo (nombre y PnPDeviceID): al apagar el ajuste o al desinstalar
@@ -2872,7 +2925,7 @@ function Reactivar-Pendientes {
 
 function Paso {
     Bloquear-AnclajeWindows; Reactivar-Pendientes
-    if ($E.redAppsPend -and -not $Prio.partidaDesde -and $S.fase -eq 'conectado') { $E.redAppsPend = $false; Reaplicar }
+    if ($E.redAppsPend -and -not $Prio.partidaDesde -and ($S.fase -eq 'conectado' -or $Proc.modo -eq 'monitor')) { $E.redAppsPend = $false; Reaplicar }
     if (-not $S.quiere) {
         if ($S.fase -ne 'detenido' -and $S.fase -ne 'error') { Detener-Todo; Fase 'detenido' 'Datos del celular apagados'; Evento 'info' 'Datos del celular apagados' }
         elseif ($S.fase -eq 'error' -and $Proc.modo -eq 'celular') {
@@ -2980,6 +3033,8 @@ function Paso {
         }
         'conectado' {
             if (-not $Proc.pc -or $Proc.pc.HasExited) { Evento 'aviso' "La conexión del PC se cerró; se reinicia. $(Ultimas 'pc-errores.log')"; Iniciar-PC 'celular'; Fase 'iniciando' 'Reiniciando la conexión del PC'; return }
+            # Trabado, el túnel retendría el tráfico de todo el PC sin fin.
+            if (Api-Muerta) { Evento 'aviso' 'La conexión del PC dejó de responder; se reinicia'; Detener-PC; Iniciar-PC 'celular'; Fase 'iniciando' 'Reiniciando la conexión del PC'; return }
             if (-not $Proc.cel -or $Proc.cel.HasExited) { Evento 'aviso' 'Se perdió el canal con el celular'; Fase 'reconectando' 'Esperando al celular (el tráfico queda retenido)'; return }
             if ((Get-Date) -ge $S.proxInfo) { Leer-InfoCelular; $S.proxInfo = (Get-Date).AddSeconds(20); [void](Apagar-Anclaje) }
         }
@@ -3455,6 +3510,8 @@ function Leer-Reinicio {
     if (-not $r -or -not $r.t) { return }
     $t = [DateTime]::MinValue
     $reciente = [DateTime]::TryParse([string]$r.t, [ref]$t) -and ((Get-Date) - $t).TotalMinutes -lt 3
+    # Guardado antes de prender el PC (se apagó o reinició Windows, no fue una caída del motor): no se enciende nada solo.
+    if ($reciente -and ((Get-Date) - $t).TotalSeconds -gt [Diagnostics.Stopwatch]::GetTimestamp() / [double][Diagnostics.Stopwatch]::Frequency) { $reciente = $false }
     if ($reciente -and $r.quiere) { $S.quiere = $true; Evento 'info' 'Motor reiniciado: se retoman los datos del celular' }
     if ($reciente -and $r.reabrir) { $E.reabrir = $true }
     Escribir-Texto (Join-Path $DirDatos 'reinicio.json') '{}'
@@ -3582,6 +3639,9 @@ function Atender($ctx) {
         }
         'POST /api/ajustes' {
             if ($null -ne $cuerpo.dns -and -not $ServidoresDns.ContainsKey([string]$cuerpo.dns)) { Json $ctx @{ error = 'DNS no permitido' } 400; return }
+            # Lo que obliga a rehacer el túnel: al monitoreo no le cambian nada los ajustes del celular, ni al revés.
+            $claves = @(if ($Proc.modo -eq 'monitor') { 'monitoreo', 'prioridad' } else { 'discreto', 'quicTcp', 'torrentCel', 'dns', 'prioridad', 'dosRedes' }) + @($Modulos.Values | ForEach-Object { $_.reaplicar })
+            $antes = @{}; foreach ($k in $claves) { if ($k) { $antes[$k] = "$($Ajustes[$k])" } }
             if ($null -ne $cuerpo.discreto) { $Ajustes.discreto = [bool]$cuerpo.discreto }
             if ($null -ne $cuerpo.monitoreo) { $Ajustes.monitoreo = [bool]$cuerpo.monitoreo }
             if ($null -ne $cuerpo.quicTcp) { $Ajustes.quicTcp = [bool]$cuerpo.quicTcp }
@@ -3626,8 +3686,8 @@ function Atender($ctx) {
                 $err = $null; try { $err = & $mod.ajustes $cuerpo } catch { $err = $_.Exception.Message }
                 if ($err) { Json $ctx @{ error = [string]$err } 400; return }
             }
-            # El túnel se reinicia solo si cambió algo de su configuración; lo demás solo se guarda.
-            if (@(@('discreto', 'monitoreo', 'quicTcp', 'torrentCel', 'dns', 'prioridad', 'dosRedes') + @($Modulos.Values | ForEach-Object { $_.reaplicar })) | Where-Object { $_ -and $null -ne $cuerpo.$_ }) {
+            # El túnel se reinicia solo si cambió de verdad algo de su configuración; lo demás solo se guarda.
+            if (@($antes.Keys | Where-Object { "$($Ajustes[$_])" -ne $antes[$_] }).Count) {
                 Evento 'info' "Ajustes: monitoreo $(if ($Ajustes.monitoreo) { 'activo' } else { 'apagado' }), modo discreto $(if ($Ajustes.discreto) { 'activo' } else { 'apagado' }), DNS $($Ajustes.dns)"
                 Reaplicar
             } else { Guardar-Ajustes }
@@ -3652,7 +3712,7 @@ function Atender($ctx) {
             if ([bool]$cuerpo.bloquear) { if ($lista.Count -ge 100) { Json $ctx @{ error = 'Límite de 100 programas' } 400; return }; $lista += $app }
             $Ajustes.bloqueadas = $lista
             Evento 'info' "$app $(if ([bool]$cuerpo.bloquear) { 'bloqueado' } else { 'desbloqueado' }) en el túnel"
-            Reaplicar
+            Aplicar-Listas
             Json $ctx @{ ok = $true }
         }
         'POST /api/cerrar' {
@@ -3906,7 +3966,9 @@ try {
             if (([DateTime]::UtcNow - $inicioGiro).TotalSeconds -gt 2) { $E.ultimoContacto = [DateTime]::UtcNow }
             if (([DateTime]::UtcNow - $E.ultimoContacto).TotalSeconds -gt 20) { Evento 'info' 'La ventana de TetherLibre ya no está abierta: se apaga el motor'; $S.quiere = $false; $E.salir = $true }
             $proximo = [DateTime]::UtcNow.AddSeconds(1)
-            if ((Get-Date) -ge $E.diag) { $reloj.Restart(); Escribir-Diagnostico; Cronometrar 'Escribir-Diagnostico' $reloj; $E.diag = (Get-Date).AddSeconds(15) }
+            if ((Get-Date) -ge $E.diag) { $reloj.Restart(); Escribir-Diagnostico; Cronometrar 'Escribir-Diagnostico' $reloj; $E.diag = (Get-Date).AddSeconds(15)
+                # Si el motor se cae, el que abra la ventana retoma los datos del celular (Leer-Reinicio, menos de 3 min).
+                if ($S.quiere -or $E.quiereGuardado) { try { Guardar-Reinicio; $E.quiereGuardado = $S.quiere } catch { } } }
         }
     }
 } finally {
@@ -3915,6 +3977,8 @@ try {
     $Hilos.parar = $true
     try { if ($OyenteNcsi) { $OyenteNcsi.Stop() } } catch { }
     try { $null = Llamar-Modulos 'parar' } catch { }
+    # Cierre pedido (no una caída): el próximo arranque no enciende solo los datos del celular.
+    if ($E.salir -and -not $E.relanzar) { try { Escribir-Texto (Join-Path $DirDatos 'reinicio.json') '{}' } catch { } }
     if ($E.relanzar) { Fase 'reiniciando' 'TetherLibre se está reiniciando' } else { Fase 'cerrado' 'TetherLibre se cerró' }
     Escribir-Diagnostico
     Detener-Todo

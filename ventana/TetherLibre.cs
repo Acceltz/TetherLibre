@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyTitle("TetherLibre")]
 [assembly: System.Reflection.AssemblyProduct("TetherLibre")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2026.12.4.1")]
+[assembly: System.Reflection.AssemblyFileVersion("2026.12.24.1")]
 
 namespace TetherLibre
 {
@@ -38,7 +38,7 @@ namespace TetherLibre
 
     static class Programa
     {
-        public const string Version = "2026.12.04.1";
+        public const string Version = "2026.12.24.1";
         // Con --bandeja (inicio con Windows) la ventana arranca oculta junto al reloj.
         public static bool EnBandeja, Reabriendo;
 
@@ -136,7 +136,8 @@ namespace TetherLibre
         readonly System.Windows.Forms.Timer latido = new System.Windows.Forms.Timer();
         Sesion ses;
         bool saliendo, avisoBandeja, iniciando, panelCargado;
-        int fallosLatido;
+        int fallosLatido, relanzos;
+        DateTime ultimaCaida = DateTime.MinValue;
         string tema = "oscuro";
 
         public Ventana()
@@ -296,7 +297,13 @@ namespace TetherLibre
             Pagina("Iniciando TetherLibre…", false);
             string error = await Task.Run(() => PrepararServidor());
             iniciando = false;
-            if (error != null) { Programa.Anotar("Arranque: " + error); Pagina(error, true); return; }
+            if (error != null)
+            {
+                Programa.Anotar("Arranque: " + error); Pagina(error, true);
+                // Tras una caída se sigue esperando al motor aunque «Volver a intentar» haya fallado.
+                if (relanzos > 0 && !saliendo) EsperarMotor(true);
+                return;
+            }
             Programa.Anotar("Panel conectado al motor");
             panelCargado = true;
             fallosLatido = 0;
@@ -319,8 +326,12 @@ namespace TetherLibre
             }
             if (estado == "otro")
                 return "El puerto " + Puerto + " no responde como TetherLibre: puede ser otro programa, TetherLibre abierto en otra cuenta de Windows o el motor ocupado. Espera unos segundos y vuelve a intentar.";
-            ses = new Sesion { Token = Aleatorio(32), Verificador = Aleatorio(32) };
-            File.WriteAllText(ArchSesion, "{\"token\":\"" + ses.Token + "\",\"verificador\":\"" + ses.Verificador + "\"}", new UTF8Encoding(false));
+            // Si la tarea ya abrió el motor tras una caída, puede estar arrancando con la sesión guardada: se usa la misma.
+            if (relanzos == 0 || ses == null)
+            {
+                ses = new Sesion { Token = Aleatorio(32), Verificador = Aleatorio(32) };
+                File.WriteAllText(ArchSesion, "{\"token\":\"" + ses.Token + "\",\"verificador\":\"" + ses.Verificador + "\"}", new UTF8Encoding(false));
+            }
             string servidor = Path.Combine(DirApp, "scripts", "servidor.ps1");
             if (!File.Exists(servidor)) return "Falta el archivo scripts\\servidor.ps1 junto a TetherLibre.exe.";
             // Primero por la tarea «TetherLibre Motor» que deja el motor: así Windows no pide permiso cada vez.
@@ -386,17 +397,30 @@ namespace TetherLibre
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        // Si el motor se reinicia (actualización o «Reiniciar ahora»), vuelve solo con la misma sesión: se espera hasta un
-        // minuto y el panel se recarga sin pedir nada. Si no vuelve, se ofrece «Volver a intentar».
-        async void EsperarMotor()
+        // Si el motor se reinicia (actualización o «Reiniciar ahora»), vuelve solo con la misma sesión y el panel se recarga. Si
+        // en 20 s no hay nadie, se cayó: se abre con la tarea del motor (sin pedir permiso) y se insiste cada 30 s, hasta 10
+        // veces en 10 minutos (si se cae sin parar, no se insiste). Al minuto se ofrece «Volver a intentar», pero se sigue esperando.
+        async void EsperarMotor(bool conError = false)
         {
             Programa.Anotar("El motor dejó de responder; se espera a que vuelva");
-            Pagina("Reconectando con TetherLibre…", false);
+            if (!conError) Pagina("Reconectando con TetherLibre…", false);
             DateTime limite = DateTime.Now.AddSeconds(60);
-            while (!saliendo && DateTime.Now < limite)
+            if ((DateTime.Now - ultimaCaida).TotalMinutes > 10) relanzos = 0;
+            ultimaCaida = DateTime.Now;
+            bool avisado = conError; DateTime abrir = DateTime.Now.AddSeconds(20);
+            while (!saliendo)
             {
                 string r = await Task.Run(() => Comprobar(ses));
-                if (saliendo) return;
+                // «Volver a intentar» ya se encarga.
+                if (saliendo || iniciando || panelCargado) return;
+                if (r != "nadie") abrir = DateTime.Now.AddSeconds(20);
+                else if (DateTime.Now >= abrir && relanzos < 10)
+                {
+                    abrir = DateTime.Now.AddSeconds(30);
+                    relanzos++; Programa.Anotar("El motor no está; se abre de nuevo");
+                    await Task.Run(() => LanzarPorTarea());
+                    if (saliendo || iniciando || panelCargado) return;
+                }
                 if (r == "ok")
                 {
                     Programa.Anotar("El motor volvió");
@@ -407,9 +431,13 @@ namespace TetherLibre
                 }
                 // El motor nuevo es de otra versión y en la carpeta ya está la ventana que le corresponde: se abre esa.
                 if (r == "viejo" && ExeNuevoEnDisco()) { Reabrir(); return; }
+                if (!avisado && DateTime.Now > limite)
+                {
+                    avisado = true; Programa.Anotar("El motor no volvió en un minuto"); Pagina("TetherLibre se detuvo.", true);
+                    if (!Visible) bandeja.ShowBalloonTip(10000, "TetherLibre se detuvo", "No está midiendo ni compartiendo el internet del celular. Ábrelo desde este ícono.", ToolTipIcon.Warning);
+                }
                 await Task.Delay(1000);
             }
-            if (!saliendo) { Programa.Anotar("El motor no volvió"); Pagina("TetherLibre se detuvo.", true); }
         }
 
         static bool ExeNuevoEnDisco()
