@@ -76,6 +76,7 @@ El programa (`scripts/`, `ui/`, `bin/` y `LEEME.txt`) está en la raíz con la m
    git commit -am "Entrega 10v" && git tag 10v && git push origin main --tags
    ```
 
+   En Windows, los pasos 3 y 6 en uno: `powershell -ExecutionPolicy Bypass -File herramientas\armar.ps1 -Instalada <carpeta de TetherLibre> -Copiar` compila la ventana, arma el programa y el .zip y lo deja en `actualizacion\`.
 6. Publicarla para que TetherLibre se actualice solo (el panel la ofrece; nada se instala sin aceptar):
    ```
    python3 herramientas/armar_version.py <carpeta armada> <carpeta de salida>
