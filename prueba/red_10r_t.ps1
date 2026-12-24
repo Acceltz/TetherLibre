@@ -250,7 +250,7 @@ Ver 'Paso no la aplica ni la borra hasta que conecte' ($E.redAppsPend -and $scri
 $S.fase = 'conectado'; & ([scriptblock]::Create($lineaPend))
 Ver 'al conectar se aplica una sola vez' (-not $E.redAppsPend -and $script:reap -eq $n + 1) "$($script:reap - $n)"
 $ip = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Iniciar-PC' }, $true)[0].Extent.Text
-Ver 'arrancar la conexión del celular borra lo pendiente (ya va en la configuración)' ($ip -match "if \(\`$modo -eq 'celular'\) \{ \`$E\.redAppsPend = \`$false \}") ''
+Ver 'abrir el túnel borra lo pendiente (ya va en la configuración)' ($ip -match '(?m)^    \$E\.redAppsPend = \$false\r?$') ''
 $Ajustes.dosRedes = $false; $Proc.modo = $null; $S.fase = 'detenido'; $r = & $cuerpo 'Discord.exe' @{ red = 'celular' }
 Ver 'con Dos redes apagado lo dice' ($r.cuando -like '*Dos redes*Ajustes*') $r.cuando
 $Ajustes.dosRedes = $true
@@ -261,6 +261,7 @@ $Ajustes.torrentCel = $true
 $E.apiLista = $false; $E.bloqueoTun = [datetime]::MinValue; $E.monitorEspera = [datetime]::MinValue; $E.tunFallos = 0; $script:log = 'WARN algo'; $script:detenido = 0
 function Detener-PC { $script:detenido++; $Proc.pc = $null; $Proc.modo = $null }
 $Proc.modo = 'monitor'; $Proc.pc = [pscustomobject]@{ HasExited = $false; Id = 2 }; $Proc.inicioPc = (Get-Date).AddSeconds(-50); $E.apiFallos = 14; $E.apiVista = $false; $script:ev.Clear(); $script:inicios = 0
+function Clash($m, $r) { throw 'rechazada' }
 Monitor
 Ver 'monitoreo vivo 45 s sin abrir el adaptador: se cierra, avisa y reintenta en 30 s' ($script:detenido -eq 1 -and ($script:ev -join '|') -like '*no abrió el adaptador en 45 s*' -and ($E.monitorEspera - (Get-Date)).TotalSeconds -gt 25 -and $script:inicios -eq 0) ($script:ev -join '|')
 $pz = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Paso-Celular' -or ($args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Body.Extent.Text.Contains("'iniciando' {")) }, $true) | Select-Object -First 1
