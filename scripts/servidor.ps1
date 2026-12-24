@@ -384,17 +384,56 @@ function En-OneDrive([string]$ruta) {
     return ($ruta -match '\\OneDrive( - [^\\]+)?\\')
 }
 
-function Aplicar-Permisos([string]$dir, [bool]$lecturaUsuarios, [string[]]$sinRecorrer = @()) {
+function Sddl-De($x) { return $x.GetAccessControl('Owner, Access').GetSecurityDescriptorSddlForm('Owner, Access') }
+function Sid-Actual { return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+function Permisos-Mal([string]$dir, [bool]$lecturaUsuarios, [string[]]$sinRecorrer = @(), [string[]]$excluir = @(), [int]$tope = 1) {
+    # Solo lee: devuelve las primeras $tope diferencias con lo que deja Aplicar-Permisos (nada si ya está igual), para no
+    # repetir ese trabajo en cada arranque (son decenas de icacls). Se compara el texto SDDL completo de cada carpeta y
+    # archivo, así una regla de cualquier tipo que no se esperaba cuenta como diferencia; también un enlace o un error.
+    # Las reglas heredadas se comparan una por una: un archivo movido dentro del disco conserva las de su carpeta anterior.
+    $mal = New-Object Collections.ArrayList
+    try {
+        $quienes = @('FA;;;BA', 'FA;;;SY'); if ($lecturaUsuarios) { $quienes += '0x1200a9;;;BU' }
+        $debe = @{}; foreach ($m in @('OICI', 'OICIID', 'ID')) { $debe[$m] = @($quienes | ForEach-Object { "(A;$m;$_)" } | Sort-Object) -join '' }
+        $cola = New-Object Collections.Queue; $cola.Enqueue((New-Object IO.DirectoryInfo $dir)); $primera = $true
+        while ($cola.Count -and $mal.Count -lt $tope) {
+            $x = $cola.Dequeue(); $esDir = $x -is [IO.DirectoryInfo]; $esRaiz = $primera; $primera = $false
+            if ($x.Attributes -band [IO.FileAttributes]::ReparsePoint) { [void]$mal.Add("$($x.FullName): es un enlace"); continue }
+            $abierta = $esDir -and -not $esRaiz -and $sinRecorrer -contains $x.Name -and $x.Parent.FullName -eq $dir.TrimEnd('\', '/')
+            $s = Sddl-De $x
+            $reglas = ''; $bien = $s -match '^O:(BA|SY)D:(P?)(AR)?(AI)?((\([^()]*\))+)$' -and ([bool]$Matches[2] -eq $esRaiz)
+            if ($bien) {
+                $reglas = @([regex]::Matches($Matches[5], '\([^()]*\)') | ForEach-Object { $_.Value } | Sort-Object)
+                # «actualizacion» lleva además el permiso que le da Preparar-Actualizacion a esta cuenta (y a ninguna otra).
+                if ($abierta) { $suya = "(A;OICI;0x1301bf;;;$(Sid-Actual))"; $reglas = @($reglas | Where-Object { $_ -ne $suya }) }
+                $bien = ($reglas -join '') -eq $debe[$(if ($esRaiz) { 'OICI' } elseif ($esDir) { 'OICIID' } else { 'ID' })]
+            }
+            if (-not $bien) { [void]$mal.Add("$($x.FullName): $s") }
+            if (-not $esDir -or $abierta) { continue }
+            foreach ($h in $x.GetFileSystemInfos()) { if (-not ($esRaiz -and $excluir -contains $h.Name)) { $cola.Enqueue($h) } }
+        }
+    } catch { [void]$mal.Add("no se pudo revisar ${dir}: $($_.Exception.Message)") }
+    return $mal.ToArray()
+}
+function Ajustar-Permisos([string]$dir, [bool]$lecturaUsuarios, [string[]]$sinRecorrer = @(), [string[]]$excluir = @()) {
+    $mal = @(Permisos-Mal $dir $lecturaUsuarios $sinRecorrer $excluir)
+    if (-not $mal.Count) { Anotar-Arranque "Permisos de ${dir}: ya estaban bien"; return }
+    Aplicar-Permisos $dir $lecturaUsuarios $sinRecorrer $excluir
+    Anotar-Arranque "Permisos de ${dir}: se aplicaron ($($mal[0]))"
+}
+
+function Aplicar-Permisos([string]$dir, [bool]$lecturaUsuarios, [string[]]$sinRecorrer = @(), [string[]]$excluir = @()) {
     # Carpeta protegida: dueño Administradores; control total para Administradores y SYSTEM; lectura opcional para Usuarios.
     # Las subcarpetas y archivos vuelven a heredar de ella.
     # $sinRecorrer: subcarpetas que el usuario puede escribir (actualizacion). icacls /T sigue los enlaces, y entre la
     # revisión de enlaces y este paso alguien podría meter uno ahí y llevar los permisos a otra carpeta: a esas se les
     # cambian los permisos solo a ellas, sin entrar.
+    # $excluir: subcarpetas que no se tocan en absoluto (datos-programa tiene sus propios permisos).
     $adm = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
     $sys = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
     $usr = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'
     $hereda = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-    $hijos = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
+    $hijos = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Where-Object { $excluir -notcontains $_.Name })
     $recorrer = @($hijos | Where-Object { $sinRecorrer -notcontains $_.Name } | ForEach-Object { $_.FullName })
     $aparte = @($hijos | Where-Object { $sinRecorrer -contains $_.Name } | ForEach-Object { $_.FullName })
     & icacls.exe $dir /setowner '*S-1-5-32-544' /C /Q | Out-Null
@@ -422,7 +461,7 @@ function Proteger-Carpetas {
     # Una carpeta de datos que es un enlace (alguien la creó antes) no se protege: los permisos irían a otro lado.
     if ((Get-Item -LiteralPath $DirPrograma -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { Evento 'seguridad' "$DirPrograma es un enlace: no se protege y TetherLibre pedirá permiso de Windows al abrir."; return }
     $datosOk = $false
-    try { Aplicar-Permisos $DirPrograma $false; $datosOk = (Se-Puede-Escribir $DirDatos) -and (Se-Puede-Escribir $DirConsumo) -and (Se-Puede-Escribir $DirLog) } catch { }
+    try { Ajustar-Permisos $DirPrograma $false; $datosOk = (Se-Puede-Escribir $DirDatos) -and (Se-Puede-Escribir $DirConsumo) -and (Se-Puede-Escribir $DirLog) } catch { }
     if (-not $datosOk) {
         & icacls.exe $DirPrograma /reset /T /C /Q | Out-Null
         if ((Se-Puede-Escribir $DirDatos) -and (Se-Puede-Escribir $DirConsumo)) {
@@ -454,9 +493,10 @@ function Proteger-Carpetas {
         Evento 'seguridad' "No se blinda $Raiz porque tiene archivos que no son de TetherLibre: ponlo en una carpeta propia, por ejemplo C:\TetherLibre."
         return
     }
-    try { Aplicar-Permisos $Raiz $true @('actualizacion') } catch { }
-    # Lo anterior deja todo heredando lectura para Usuarios: los datos vuelven a ser solo de administradores.
-    try { Aplicar-Permisos $DirPrograma $false } catch { }
+    # datos-programa no entra en esta pasada: heredaría la lectura para Usuarios mientras dura (así era desde 10t hasta 10v).
+    try { Ajustar-Permisos $Raiz $true @('actualizacion') @('datos-programa') } catch { }
+    # Si arriba no se pudo restringir y quedó heredando, los datos vuelven a ser solo de administradores.
+    try { Ajustar-Permisos $DirPrograma $false } catch { }
     $Seg.carpeta = if ((Revisar-Carpeta) -and (Se-Puede-Escribir $Raiz)) { 'blindada' } else { 'con permisos de escritura ajenos' }
     if ($Seg.carpeta -ne 'blindada') { Evento 'seguridad' 'No se pudo blindar la carpeta del programa: otros usuarios podrían modificarla.' }
 }
