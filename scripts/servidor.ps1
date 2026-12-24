@@ -32,7 +32,7 @@ $DirLog     = Join-Path $DirPrograma 'registros'
 $DirDiag    = Join-Path $Raiz 'diagnostico'
 $Version    = '1.14.7'
 $VersionApp = '2026.12.04.1'
-$RevServidor = '10v'
+$RevServidor = '10w'
 $RangoTun = @('172.19.0.0/30', 'fdfe:dcba:9876::/126')
 $RedesLocales = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32')
 $PuertoUI   = 47800
@@ -2907,7 +2907,9 @@ function Paso {
             # rehace el túnel del celular.
             # Mientras tanto el monitoreo se vigila igual que con los datos apagados (cambio de red, caída, ajustes que lo
             # cerraron con Reaplicar); si no, un bloqueo nuevo dejaba el túnel cerrado hasta que volviera el celular.
-            if ($Proc.modo -ne 'celular') { Monitor }
+            # Sin ningún túnel abierto (p. ej. motor recién reiniciado) el celular tiene 10 s para aparecer: abrir el monitoreo
+            # para cerrarlo enseguida demoraba la conexión y arriesgaba dejar trabado el adaptador (error 654).
+            if ($Proc.modo -ne 'celular' -and ($Proc.modo -or ((Get-Date) - $S.cambio).TotalSeconds -ge 10)) { Monitor }
             if ($S.fase -eq 'reconectando' -and $Proc.modo -eq 'celular' -and ((Get-Date) - $S.cambio).TotalSeconds -ge 10) {
                 $alt = Red-Alterna
                 if ($alt) {

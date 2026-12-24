@@ -312,7 +312,7 @@ Ver 'canal perdido hace 3 s: todavía espera' ($script:pasos.Count -eq 0)
 $S.cambio = (Get-Date).AddSeconds(-12); Paso
 Ver 'canal perdido hace 12 s con Wi-Fi: el PC pasa al Wi-Fi' (($script:pasos -join ',') -eq 'detener,monitor' -and $S.fase -eq 'reconectando') ($script:pasos -join ',')
 $script:pasos.Clear(); Paso
-Ver 'ya en el Wi-Fi no se repite' ($script:pasos.Count -eq 0)
+Ver 'ya en el Wi-Fi no se repite (solo se vigila el monitoreo)' (($script:pasos -join ',') -eq 'monitor') ($script:pasos -join ',')
 Set-Item function:Red-Alterna $redAltOrig; $S.quiere = $false
 # Las partidas se leen en un hilo de verdad (sin funciones del motor).
 $j = Start-ThreadJob -ScriptBlock { param($f, $d) $sal = @{}; . ([scriptblock]::Create("function Leer-Partidas {$f}")); Leer-Partidas $sal $d '/tmp'; $sal.res.lista.Count } -ArgumentList ${function:Leer-Partidas}.ToString(), $DirDiag

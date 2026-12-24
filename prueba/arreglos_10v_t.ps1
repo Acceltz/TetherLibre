@@ -39,6 +39,10 @@ Paso
 Ver 'con el PC en Wi-Fi, esperando al celular se llama a Monitor' ($script:monitor -eq 1) $script:monitor
 $Proc.modo = 'celular'; Paso
 Ver 'con el túnel del celular reteniendo no se llama' ($script:monitor -eq 1) $script:monitor
+$Proc.modo = $null; $S.cambio = Get-Date; Paso
+Ver 'sin túnel, el celular tiene 10 s para aparecer antes de abrir el monitoreo (10w)' ($script:monitor -eq 1) $script:monitor
+$S.cambio = (Get-Date).AddSeconds(-11); Paso
+Ver 'si no aparece, a los 10 s se abre el monitoreo (10w)' ($script:monitor -eq 2) $script:monitor
 $S = @{ quiere = $true; fase = 'reconectando'; cambio = Get-Date }; $Proc = @{ modo = 'celular' }; $E = @{ adbReiniciando = $true; redAppsPend = $false }
 Reaplicar
 Ver 'un ajuste cambiado mientras reconecta queda pendiente' ($E.redAppsPend -eq $true) ''

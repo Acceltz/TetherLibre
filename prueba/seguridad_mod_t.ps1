@@ -35,7 +35,7 @@ $llamadas = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.Comman
 Ver 'el núcleo no llama funciones del módulo' (@($delMod | Where-Object { $llamadas -contains $_ }).Count -eq 0) (@($delMod | Where-Object { $llamadas -contains $_ }) -join ',')
 $definidas = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
 Ver 'el módulo no repite funciones del núcleo' (@($delMod | Where-Object { $definidas -contains $_ }).Count -eq 0) ''
-Ver 'el módulo trae la revisión, su resultado y la vigilancia' ((($delMod | Sort-Object) -join ',') -eq 'Clave-Segura,Marcar-Seguro,Num-Revisor,Pedir-Revision,Revisar-Revision,Revision-Actual,Revisor-Seguridad,Vigilar-Red') ($delMod -join ',')
+Ver 'el módulo trae la revisión, su resultado y la vigilancia' ((($delMod | Sort-Object) -join ',') -eq 'Clave-Segura,Leer-Lista,Marcar-Seguro,Num-Revisor,Pedir-Revision,Revisar-Revision,Revision-Actual,Revisor-Seguridad,Vigilar-Red') ($delMod -join ',')
 $sueltas = @($modAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
 Ver 'el módulo solo tiene funciones y Registrar-Modulo' ($sueltas.Count -eq 1 -and $sueltas[0].Extent.Text -like 'Registrar-Modulo*') ''
 Ver 'el núcleo ya no tiene el guion, las rutas ni «vigilancia» en el estado' (-not ($src -cmatch "\`$RevisorSeguridad|'(GET|POST) /api/seguridad'|vigilancia = \`$E\.vigilancia")) ''

@@ -70,8 +70,8 @@ Ver 'si Windows no la deja crear lo informa' ($sal.error -like '*Acceso denegado
 function Probar-Lanzador([string]$duenioArch, [string]$duenioDir, [string]$quienEscribe, [string]$enlace, [bool]$ventana, [int]$generico = 0) {
     $r = '/tmp/l10q/prog/TetherLibre'; New-Item -ItemType Directory -Force "$r/scripts" | Out-Null
     Set-Content "$r/scripts/servidor.ps1" "'abierto' | Set-Content /tmp/l10q/marca.txt"
-    Remove-Item /tmp/l10q/marca.txt, /tmp/l10q/pd/TetherLibre/lanzador.log -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force /tmp/l10q/pd/TetherLibre | Out-Null
+    Remove-Item /tmp/l10q/marca.txt, /tmp/l10q/prog/TetherLibre/datos-programa/lanzador.log -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force /tmp/l10q/prog/TetherLibre/datos-programa | Out-Null
     $Raiz = $r
     $tl = (Texto-Lanzador).Replace('$fijo.GetAccessControl()', '(AclDe ''archivo'')').Replace('[IO.Directory]::GetAccessControl($d)', '(AclDe $d)').Replace('(Ruta-Final $fijo)', '(RutaSimulada)')
     $proc = if ($ventana) { "[pscustomobject]@{ Path = '$r/TetherLibre.exe' }" } else { '' }
@@ -88,7 +88,7 @@ function Probar-Lanzador([string]$duenioArch, [string]$duenioDir, [string]$quien
     $pl = "param([string]`$Token = '', [string]`$Verificador = '')`n"
     $tl.Replace($pl, $pl + $prev + "`n") | Set-Content /tmp/l10q/correr.ps1
     pwsh -NoProfile -File /tmp/l10q/correr.ps1 *> /tmp/l10q/salida.txt
-    $log = if (Test-Path /tmp/l10q/pd/TetherLibre/lanzador.log) { Get-Content /tmp/l10q/pd/TetherLibre/lanzador.log -Raw } else { '' }
+    $log = if (Test-Path /tmp/l10q/prog/TetherLibre/datos-programa/lanzador.log) { Get-Content /tmp/l10q/prog/TetherLibre/datos-programa/lanzador.log -Raw } else { '' }
     return @{ codigo = $LASTEXITCODE; abierto = (Test-Path /tmp/l10q/marca.txt); log = $log }
 }
 $adm = 'S-1-5-32-544'; $sys = 'S-1-5-18'; $usu = 'S-1-5-21-1-2-3-1001'
@@ -116,10 +116,10 @@ Ver 'el lanzador rechaza carpetas con corchetes o acento grave' ($lb.IndexOf("if
 Ver 'y la tarea no se crea para esas carpetas' ($src.Contains("(`$Seg.carpeta -eq 'blindada' -and `$Raiz -notmatch '[\[\]``]' -and `$E.rutaExacta)")) ''
 $fr = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Relanzar-Motor' }, $true)[0].Extent.Text
 $script:lanzado = $null; function Start-Process { param($FilePath, $ArgumentList, $WindowStyle, $WorkingDirectory) $script:lanzado = $ArgumentList }
-. ([scriptblock]::Create($fr)); $DirPrograma = '/tmp/l10q/pd/TetherLibre'; $Seg = @{ carpeta = 'blindada' }; $Token = 'T' * 43; $Verificador = 'V' * 43
+. ([scriptblock]::Create($fr)); $DirPrograma = '/tmp/l10q/prog/TetherLibre/datos-programa'; $Seg = @{ carpeta = 'blindada' }; $Token = 'T' * 43; $Verificador = 'V' * 43
 $Raiz = 'D:\Programas\TetherLibre'; [IO.File]::WriteAllText("$DirPrograma/lanzador.ps1", (Texto-Lanzador)); $E.rutaExacta = $true
 Relanzar-Motor
-Ver 'con la carpeta blindada el reinicio del motor pasa por el lanzador, con la sesión' ($script:lanzado -like '*-File "/tmp/l10q/pd/TetherLibre/lanzador.ps1" -Token TTT*' -and $script:lanzado -like '*-Verificador VVV*') "$script:lanzado"
+Ver 'con la carpeta blindada el reinicio del motor pasa por el lanzador, con la sesión' ($script:lanzado -like '*-File "/tmp/l10q/prog/TetherLibre/datos-programa/lanzador.ps1" -Token TTT*' -and $script:lanzado -like '*-Verificador VVV*') "$script:lanzado"
 Set-Content "$DirPrograma/lanzador.ps1" 'de otra copia'; Relanzar-Motor
 Ver 'si el lanzador es de otra copia se reinicia directo' ($script:lanzado -like '*servidor*' -or $script:lanzado -notlike '*lanzador.ps1*') "$script:lanzado"
 [IO.File]::WriteAllText("$DirPrograma/lanzador.ps1", (Texto-Lanzador)); $E.rutaExacta = $false; Relanzar-Motor
